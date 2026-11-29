@@ -11,4 +11,4 @@ The SQL transaction locks due rows, creates one inbox entry per permitted active
 
 `EventReminders.Status=sent` means the SQL inbox has been processed. Android local alerts are scheduled by the Flutter app, not by this worker. They need notification permission and a prior sync. Remote FCM push is not configured. Existing inbox entries remain readable only while the account retains family access.
 
-For a demo, create a future event, set a reminder two or three minutes ahead, enable Android notifications in the app and check the SQL inbox plus worker logs when due. See [the mobile guide](../mobile/README.md) and [delivery notes](../../docs/community-mobile.md).
+For a demo, create a future event, set a reminder two or three minutes ahead, enable Android notifications in the app and check the SQL inbox plus worker logs when due. See [the mobile guide](../mobile/README.md).

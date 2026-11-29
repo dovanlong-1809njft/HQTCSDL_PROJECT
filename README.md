@@ -58,7 +58,6 @@ HQTCSDL_PROJECT/
 │   └── init.sh                      # Script khởi tạo nhanh trên Linux / macOS / Docker
 ├── infra/docker/                    # Dockerfile đa tầng (backend + web) và cấu hình nginx reverse proxy
 ├── tests/                           # Bộ kiểm thử tự động: unit, api, database (T-SQL), e2e (Playwright)
-├── docs/                            # Tài liệu đặc tả yêu cầu, kiến trúc, ERD, API spec, hướng dẫn triển khai
 └── docker-compose.yml               # Khởi chạy toàn bộ hệ thống (db, db-migrate, backend, frontend, worker)
 ```
 
