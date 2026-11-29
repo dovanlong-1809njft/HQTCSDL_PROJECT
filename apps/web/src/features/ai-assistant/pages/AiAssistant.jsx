@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { getApiErrorMessage } from "@/shared/api/client";
+import { dateTime } from "@/shared/dates";
 import {
+  deleteAiChatMessage,
   explainRelationship,
   getAccessibleFamilies,
+  getAiChatHistory,
   getFamilyMembers,
   getHeritageItems,
   getRecommendations,
@@ -18,14 +21,41 @@ const TABS = [
   { id: "kinship", label: "Giải thích Quan hệ" },
   { id: "summarize", label: "Tóm tắt Nội dung" },
   { id: "recommend", label: "Đề xuất Liên quan" },
+  { id: "history", label: "Lịch sử Chat & Xuất file" },
 ];
+
+const QUERY_TYPE_LABELS = {
+  semantic_search: "Trợ lý Tri thức & Tìm kiếm",
+  kinship_explain: "Giải thích Quan hệ",
+  summarization: "Tóm tắt Nội dung",
+  recommendation: "Đề xuất Liên quan",
+  general: "Hỏi đáp chung",
+};
+
+function downloadBlob(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
 
 export function AiAssistant() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const isManager = user?.role === "admin" || user?.role === "family_head";
 
   const [activeTab, setActiveTab] = useState("search");
   const [familyId, setFamilyId] = useState("");
+
+  // States cho Tab 5: Lịch sử Chat & Xuất file
+  const [historyFilterType, setHistoryFilterType] = useState("");
+  const [historyKeyword, setHistoryKeyword] = useState("");
+  const [onlyMine, setOnlyMine] = useState(false);
 
   // States cho Tab 1: Tìm kiếm ngữ nghĩa
   const [queryText, setQueryText] = useState(
@@ -90,6 +120,31 @@ export function AiAssistant() {
     }
   }, [itemsQuery.data, selectedItemId]);
 
+  // Tải lịch sử hỏi đáp AI từ bảng reports.AiChatMessages
+  const chatHistoryQuery = useQuery({
+    queryKey: ["ai-chat-history", familyId, historyFilterType, onlyMine],
+    queryFn: ({ signal }) =>
+      getAiChatHistory(
+        {
+          family_id: familyId,
+          ...(historyFilterType ? { query_type: historyFilterType } : {}),
+          only_mine: onlyMine,
+          limit: 100,
+        },
+        signal
+      ),
+    enabled: Boolean(familyId),
+  });
+
+  const refreshHistory = () => {
+    queryClient.invalidateQueries({ queryKey: ["ai-chat-history"] });
+  };
+
+  const deleteHistoryMutation = useMutation({
+    mutationFn: (messageId) => deleteAiChatMessage(messageId),
+    onSuccess: refreshHistory,
+  });
+
   // Mutations gọi API AI
   const syncMutation = useMutation({
     mutationFn: () =>
@@ -107,6 +162,7 @@ export function AiAssistant() {
         generate_answer: true,
       });
     },
+    onSuccess: refreshHistory,
   });
 
   const kinshipMutation = useMutation({
@@ -119,6 +175,7 @@ export function AiAssistant() {
         question: kinshipQuestion.trim() || undefined,
       });
     },
+    onSuccess: refreshHistory,
   });
 
   const summarizeMutation = useMutation({
@@ -134,6 +191,7 @@ export function AiAssistant() {
         save_to_chunks: true,
       });
     },
+    onSuccess: refreshHistory,
   });
 
   const recommendMutation = useMutation({
@@ -147,7 +205,96 @@ export function AiAssistant() {
         min_score: 0.2,
       });
     },
+    onSuccess: refreshHistory,
   });
+
+  const historyItems = (chatHistoryQuery.data?.items || []).filter((item) => {
+    if (!historyKeyword.trim()) return true;
+    const kw = historyKeyword.trim().toLowerCase();
+    return (
+      (item.question || "").toLowerCase().includes(kw) ||
+      (item.answer || "").toLowerCase().includes(kw) ||
+      (item.user_name || "").toLowerCase().includes(kw)
+    );
+  });
+
+  const currentFamilyName =
+    (familiesQuery.data || []).find((f) => f.id === familyId)?.name || "Gia-dinh";
+
+  function handleExportTxt() {
+    if (!historyItems.length) return;
+    const lines = [
+      "=====================================================================",
+      `LỊCH SỬ HỎI ĐÁP TRỢ LÝ AI DÒNG HỌ (${currentFamilyName.toUpperCase()})`,
+      `Thời gian xuất: ${new Date().toLocaleString("vi-VN")}`,
+      `Tổng số bản ghi: ${historyItems.length}`,
+      "=====================================================================",
+      "",
+    ];
+    historyItems.forEach((item, index) => {
+      lines.push(
+        `[#${index + 1}] ${dateTime(item.created_at)} | Người hỏi: ${item.user_name || "Thành viên"} | Chức năng: ${
+          QUERY_TYPE_LABELS[item.query_type] || item.query_type
+        }`
+      );
+      lines.push(`• Câu hỏi: ${item.question}`);
+      lines.push(`• Trợ lý AI trả lời:\n${item.answer}`);
+      lines.push("---------------------------------------------------------------------");
+      lines.push("");
+    });
+    downloadBlob(
+      lines.join("\r\n"),
+      `lich-su-chat-ai-${familyId.slice(0, 8)}.txt`,
+      "text/plain;charset=utf-8"
+    );
+  }
+
+  function handleExportCsv() {
+    if (!historyItems.length) return;
+    const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      ["STT", "Thời gian", "Gia đình", "Người hỏi", "Chức năng", "Câu hỏi", "Câu trả lời AI"].map(
+        escapeCsv
+      ).join(","),
+    ];
+    historyItems.forEach((item, idx) => {
+      rows.push(
+        [
+          idx + 1,
+          dateTime(item.created_at),
+          item.family_name || currentFamilyName,
+          item.user_name || "Thành viên",
+          QUERY_TYPE_LABELS[item.query_type] || item.query_type,
+          item.question,
+          item.answer,
+        ]
+          .map(escapeCsv)
+          .join(",")
+      );
+    });
+    // Thêm BOM \uFEFF để Microsoft Excel hiển thị đúng tiếng Việt có dấu
+    downloadBlob(
+      "\uFEFF" + rows.join("\r\n"),
+      `lich-su-chat-ai-${familyId.slice(0, 8)}.csv`,
+      "text/csv;charset=utf-8"
+    );
+  }
+
+  function handleExportJson() {
+    if (!historyItems.length) return;
+    const payload = {
+      family_id: familyId,
+      family_name: currentFamilyName,
+      exported_at: new Date().toISOString(),
+      total: historyItems.length,
+      items: historyItems,
+    };
+    downloadBlob(
+      JSON.stringify(payload, null, 2),
+      `lich-su-chat-ai-${familyId.slice(0, 8)}.json`,
+      "application/json;charset=utf-8"
+    );
+  }
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6">
@@ -220,6 +367,9 @@ export function AiAssistant() {
             }`}
           >
             {t.label}
+            {t.id === "history" && chatHistoryQuery.data?.total > 0
+              ? ` (${chatHistoryQuery.data.total})`
+              : ""}
           </button>
         ))}
       </div>
@@ -404,6 +554,74 @@ export function AiAssistant() {
               </div>
             </div>
           )}
+
+          {/* Bảng quy chuẩn cách xưng hô gia tộc Việt Nam */}
+          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50/60 p-4">
+            <h3 className="text-sm font-semibold text-slate-800">
+              Bảng quy chuẩn Cách gọi (Hô) & Cách tự xưng trong gia tộc
+            </h3>
+            <table className="mt-2 w-full text-left text-xs text-slate-700">
+              <thead>
+                <tr className="border-b border-slate-200 font-semibold text-slate-900">
+                  <th className="py-2 pr-3">Mối quan hệ</th>
+                  <th className="py-2 pr-3">Cách gọi (Hô)</th>
+                  <th className="py-2">Cách tự xưng</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70">
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Bố mẹ</td>
+                  <td className="py-1.5 pr-3">Bố / Mẹ (hoặc Thầy / U ở vùng quê cũ)</td>
+                  <td className="py-1.5">Con</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Ông bà</td>
+                  <td className="py-1.5 pr-3">Ông / Bà (Nội hoặc Ngoại)</td>
+                  <td className="py-1.5">Cháu / Con</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Các đời trên nữa</td>
+                  <td className="py-1.5 pr-3">Cụ (đời thứ 4) → Kị (đời thứ 5)</td>
+                  <td className="py-1.5">Cháu / Chắt</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Anh/Chị của Bố</td>
+                  <td className="py-1.5 pr-3">Bác (kể cả anh trai hay chị gái của bố)</td>
+                  <td className="py-1.5">Cháu</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Em trai của Bố</td>
+                  <td className="py-1.5 pr-3">Chú (vợ của chú gọi là Thím)</td>
+                  <td className="py-1.5">Cháu</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Em gái của Bố</td>
+                  <td className="py-1.5 pr-3">Cô (chồng của cô gọi là Chú hoặc Dượng)</td>
+                  <td className="py-1.5">Cháu</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Anh/Em trai của Mẹ</td>
+                  <td className="py-1.5 pr-3">Cậu (vợ của cậu gọi là Mợ)</td>
+                  <td className="py-1.5">Cháu</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Chị của Mẹ</td>
+                  <td className="py-1.5 pr-3">Bác (chồng của bác gọi là Bác)</td>
+                  <td className="py-1.5">Cháu</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Em gái của Mẹ</td>
+                  <td className="py-1.5 pr-3">Dì (chồng của dì gọi là Chú hoặc Dượng)</td>
+                  <td className="py-1.5">Cháu</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 pr-3 font-medium">Anh chị em ruột/họ</td>
+                  <td className="py-1.5 pr-3">Anh / Chị / Em (đính kèm Cả, Hai, Ba... Út)</td>
+                  <td className="py-1.5">Em / Anh / Chị</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
@@ -610,6 +828,170 @@ export function AiAssistant() {
               </div>
             </div>
           )}
+        </section>
+      )}
+
+      {/* TAB 5: LỊCH SỬ CHAT & XUẤT FILE TRÊN WEB */}
+      {activeTab === "history" && (
+        <section className="space-y-4 rounded-xl border bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Lịch sử Hỏi đáp AI ({historyItems.length} bản ghi)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Dữ liệu lưu trực tiếp trong bảng <code>reports.AiChatMessages</code> trên SQL Server,
+                sắp xếp mới nhất lên trên cùng.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportTxt}
+                disabled={!historyItems.length}
+                className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                Xuất file TXT (.txt)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={!historyItems.length}
+                className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                Xuất Excel / CSV (.csv)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                disabled={!historyItems.length}
+                className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-50"
+              >
+                Xuất JSON (.json)
+              </button>
+              <button
+                type="button"
+                onClick={() => chatHistoryQuery.refetch()}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Làm mới
+              </button>
+            </div>
+          </div>
+
+          {/* Bộ lọc lịch sử chat */}
+          <div className="grid gap-3 md:grid-cols-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Lọc theo chức năng AI
+              </label>
+              <select
+                value={historyFilterType}
+                onChange={(e) => setHistoryFilterType(e.target.value)}
+                className="mt-1 w-full rounded-lg border p-2 text-sm"
+              >
+                <option value="">Tất cả chức năng</option>
+                <option value="semantic_search">Trợ lý Tri thức & Tìm kiếm</option>
+                <option value="kinship_explain">Giải thích Quan hệ</option>
+                <option value="summarization">Tóm tắt Nội dung</option>
+                <option value="recommendation">Đề xuất Liên quan</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Tìm trong câu hỏi / câu trả lời
+              </label>
+              <input
+                type="text"
+                value={historyKeyword}
+                onChange={(e) => setHistoryKeyword(e.target.value)}
+                placeholder="Nhập từ khóa cần tìm..."
+                className="mt-1 w-full rounded-lg border p-2 text-sm"
+              />
+            </div>
+
+            {isManager && (
+              <div className="flex items-end pb-2">
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={onlyMine}
+                    onChange={(e) => setOnlyMine(e.target.checked)}
+                  />
+                  Chỉ hiện lịch sử hỏi đáp của tôi
+                </label>
+              </div>
+            )}
+          </div>
+
+          {chatHistoryQuery.isLoading && (
+            <p className="text-sm text-slate-600">Đang tải lịch sử chat AI…</p>
+          )}
+          {chatHistoryQuery.isError && (
+            <p className="text-sm text-red-600">{getApiErrorMessage(chatHistoryQuery.error)}</p>
+          )}
+
+          {!chatHistoryQuery.isLoading && !historyItems.length && (
+            <p className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-600">
+              Chưa có lịch sử hỏi đáp AI nào phù hợp. Hãy đặt câu hỏi ở các tab bên cạnh để lưu lịch sử.
+            </p>
+          )}
+
+          <div className="space-y-3">
+            {historyItems.map((item) => (
+              <article
+                key={item.id}
+                className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                      {QUERY_TYPE_LABELS[item.query_type] || item.query_type}
+                    </span>
+                    <span className="text-xs font-medium text-slate-700">
+                      Người hỏi: {item.user_name || "Thành viên"}
+                    </span>
+                    <span className="text-xs text-slate-500">· {dateTime(item.created_at)}</span>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs">
+                    {item.query_type === "semantic_search" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueryText(item.question);
+                          setActiveTab("search");
+                        }}
+                        className="font-medium text-emerald-700 underline"
+                      >
+                        Hỏi lại câu này
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={deleteHistoryMutation.isPending}
+                      onClick={() => {
+                        if (window.confirm("Xóa bản ghi lịch sử chat này?")) {
+                          deleteHistoryMutation.mutate(item.id);
+                        }
+                      }}
+                      className="font-medium text-red-600 hover:underline"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-white p-3 border border-slate-200">
+                  <p className="font-semibold text-slate-900">Câu hỏi: {item.question}</p>
+                  <p className="mt-2 whitespace-pre-line leading-relaxed text-slate-700">
+                    {item.answer}
+                  </p>
+                </div>
+              </article>
+            ))}
+          </div>
         </section>
       )}
     </div>

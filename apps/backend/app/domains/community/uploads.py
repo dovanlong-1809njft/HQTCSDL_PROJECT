@@ -1,4 +1,4 @@
-"""Private, family-scoped images. Storage is mounted independently of SQL Server."""
+"""Private, family-scoped images, videos, and PDF documents. Storage is mounted independently of SQL Server."""
 import io
 import os
 import re
@@ -19,16 +19,17 @@ from starlette.formparsers import MultiPartException
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.core.family_access import require_family_access
+from app.domains.community.video import MAX_VIDEO_BYTES, normalize_video
 from app.domains.identity.models import User
-from app.domains.community.video import normalize_video, MAX_VIDEO_BYTES
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_PDF_BYTES = 15 * 1024 * 1024
 MAX_BATCH_BYTES = 100 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_BATCH_BYTES + 1024 * 1024
 MAX_PIXELS = 20_000_000
 PREFIX = "/media/uploads/"
-FILE_NAME = re.compile(r"[a-f0-9]{32}\.(jpg|png|webp|mp4)")
+FILE_NAME = re.compile(r"[a-f0-9]{32}\.(jpg|png|webp|mp4|pdf)")
 router = APIRouter(prefix="/community", tags=["community media"])
 media_router = APIRouter(prefix="/media/uploads", tags=["private media"])
 Actor = Annotated[User, Depends(get_current_user)]
@@ -36,24 +37,41 @@ Db = Annotated[Session, Depends(get_db)]
 
 
 def storage_root() -> Path:
-    return Path(os.environ.get("MEDIA_ROOT", "/var/lib/familyconnect/media")).resolve()
+    if "MEDIA_ROOT" in os.environ:
+        return Path(os.environ["MEDIA_ROOT"]).resolve()
+    if os.name == "nt":
+        return (Path(__file__).resolve().parents[3] / "media_storage").resolve()
+    return Path("/var/lib/familyconnect/media").resolve()
 
 
 def image_path(family_id: UUID, owner_id: UUID, filename: str) -> Path:
     if not FILE_NAME.fullmatch(filename):
-        raise HTTPException(404, "Không tìm thấy ảnh.")
+        raise HTTPException(404, "Không tìm thấy tệp.")
     root = storage_root()
     path = (root / str(family_id) / str(owner_id) / filename).resolve()
     if not path.is_relative_to(root):
-        raise HTTPException(404, "Không tìm thấy ảnh.")
+        raise HTTPException(404, "Không tìm thấy tệp.")
     return path
 
 
 def referenced(db, family_id, url) -> bool:
-    return bool(db.execute(text("""SELECT TOP 1 1 FROM community.PostMedia m
+    return bool(
+        db.execute(
+            text(
+                """SELECT TOP 1 1 FROM community.PostMedia m
         JOIN community.Posts p ON p.Id=m.PostId
         WHERE p.FamilyId=:family AND m.MediaUrl=:url
-        UNION ALL SELECT TOP 1 1 FROM heritage.Items h WHERE h.FamilyId=:family AND h.MediaUrl=:url"""), {"family":str(family_id),"url":url}).scalar())
+        UNION ALL SELECT TOP 1 1 FROM heritage.Items h WHERE h.FamilyId=:family AND h.MediaUrl=:url
+        UNION ALL SELECT TOP 1 1 FROM community.EventGalleries g
+        JOIN community.Events e ON e.Id=g.EventId
+        WHERE e.FamilyId=:family AND g.MediaUrl=:url
+        UNION ALL SELECT TOP 1 1 FROM heritage.Honors hn
+        JOIN genealogy.Members mb ON mb.Id=hn.MemberId
+        WHERE mb.FamilyId=:family AND CHARINDEX(:url, ISNULL(hn.Description, N'')) > 0"""
+            ),
+            {"family": str(family_id), "url": url},
+        ).scalar()
+    )
 
 
 def validate_media(db, actor, family_id, media):
@@ -62,7 +80,7 @@ def validate_media(db, actor, family_id, media):
         if not item.url.startswith(PREFIX):
             continue
         try:
-            family, owner, filename = item.url[len(PREFIX):].split("/")
+            family, owner, filename = item.url[len(PREFIX) :].split("/")
             family, owner = UUID(family), UUID(owner)
             path = image_path(family, owner, filename)
         except (ValueError, TypeError):
@@ -72,8 +90,25 @@ def validate_media(db, actor, family_id, media):
         if owner != actor.id and not referenced(db, family, item.url):
             raise HTTPException(403, "Không được sử dụng ảnh nháp của người khác.")
         item.url = f"{PREFIX}{family}/{owner}/{filename}"
-        if hasattr(item,"type"):
-            item.type = "video" if filename.endswith(".mp4") else "image"
+        if hasattr(item, "type"):
+            if filename.endswith(".mp4"):
+                item.type = "video"
+            elif filename.endswith(".pdf"):
+                item.type = "document"
+            else:
+                item.type = "image"
+
+
+def normalize_pdf(data: bytes):
+    """Validate PDF header/trailer and reject embedded scripts."""
+    if not data.startswith(b"%PDF-1.") or b"%%EOF" not in data[-2048:]:
+        raise HTTPException(415, "Tệp PDF không hợp lệ hoặc bị hỏng.")
+    lowered = data.lower()
+    if b"/javascript" in lowered or b"/js " in lowered or b"/launch" in lowered:
+        raise HTTPException(415, "Tệp PDF chứa mã thực thi không được phép.")
+    if len(data) > MAX_PDF_BYTES:
+        raise HTTPException(413, "Tài liệu PDF vượt quá 15 MB.")
+    return data, "pdf"
 
 
 def normalize_image(data: bytes):
@@ -92,7 +127,11 @@ def normalize_image(data: bytes):
                 original.verify()
             with Image.open(io.BytesIO(data)) as original:
                 oriented = ImageOps.exif_transpose(original)
-                mode = "RGBA" if fmt != "JPEG" and ("A" in oriented.getbands() or "transparency" in oriented.info) else "RGB"
+                mode = (
+                    "RGBA"
+                    if fmt != "JPEG" and ("A" in oriented.getbands() or "transparency" in oriented.info)
+                    else "RGB"
+                )
                 clean = Image.new(mode, oriented.size)
                 clean.paste(oriented.convert(mode))
                 output = io.BytesIO()
@@ -100,7 +139,7 @@ def normalize_image(data: bytes):
                 encoded = output.getvalue()
                 if len(encoded) > MAX_FILE_BYTES:
                     raise HTTPException(413, "Ảnh sau xử lý vượt quá 8 MB.")
-                return encoded, {"JPEG":"jpg","PNG":"png","WEBP":"webp"}[fmt]
+                return encoded, {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[fmt]
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
         raise HTTPException(415, "Tệp không phải ảnh hợp lệ hoặc ảnh bị hỏng.") from None
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
@@ -111,7 +150,7 @@ def normalize_image(data: bytes):
 async def upload_images(family_id: UUID, request: Request, actor: Actor, db: Db):
     require_family_access(db, actor, family_id)
     if request.headers.get("content-type", "").split(";")[0].lower() != "multipart/form-data":
-        raise HTTPException(415, "Cần gửi ảnh/video bằng multipart/form-data.")
+        raise HTTPException(415, "Cần gửi ảnh/video/tài liệu bằng multipart/form-data.")
     try:
         length = int(request.headers.get("content-length", "0"))
         if length < 0:
@@ -136,22 +175,31 @@ async def upload_images(family_id: UUID, request: Request, actor: Actor, db: Db)
     try:
         async with request.form(max_files=MAX_FILES, max_fields=0) as form:
             files = form.getlist("files")
-            if not files or len(files) != len(form.multi_items()) or any(not isinstance(f, UploadFile) for f in files):
-                raise HTTPException(422, "Chọn từ 1 đến 20 ảnh trong trường files.")
+            if (
+                not files
+                or len(files) != len(form.multi_items())
+                or any(not isinstance(f, UploadFile) for f in files)
+            ):
+                raise HTTPException(422, "Chọn từ 1 đến 20 tệp trong trường files.")
             normalized, total, encoded_total = [], 0, 0
             for file in files:
                 data = await file.read(MAX_VIDEO_BYTES + 1)
-                video = (len(data)>12 and data[4:8]==b"ftyp") or data[:4]==b"\x1aE\xdf\xa3"
-                if len(data) > (MAX_VIDEO_BYTES if video else MAX_FILE_BYTES):
-                    raise HTTPException(413, "Mỗi ảnh tối đa 8 MB, mỗi video tối đa 50 MB.")
+                video = (len(data) > 12 and data[4:8] == b"ftyp") or data[:4] == b"\x1aE\xdf\xa3"
+                pdf = data.startswith(b"%PDF-1.")
+                max_allowed = MAX_VIDEO_BYTES if video else (MAX_PDF_BYTES if pdf else MAX_FILE_BYTES)
+                if len(data) > max_allowed:
+                    raise HTTPException(
+                        413, "Mỗi ảnh tối đa 8 MB, tài liệu PDF tối đa 15 MB, mỗi video tối đa 50 MB."
+                    )
                 total += len(data)
                 if total > MAX_BATCH_BYTES:
                     raise HTTPException(413, "Mỗi lần tải lên tối đa 100 MB.")
-                image = await run_in_threadpool(normalize_video if video else normalize_image, data)
-                encoded_total += len(image[0])
+                processor = normalize_video if video else (normalize_pdf if pdf else normalize_image)
+                processed = await run_in_threadpool(processor, data)
+                encoded_total += len(processed[0])
                 if encoded_total > MAX_BATCH_BYTES:
                     raise HTTPException(413, "Tổng tệp sau xử lý vượt quá 100 MB.")
-                normalized.append(image)
+                normalized.append(processed)
             result = []
             for data, extension in normalized:
                 filename = f"{uuid4().hex}.{extension}"
@@ -160,18 +208,28 @@ async def upload_images(family_id: UUID, request: Request, actor: Actor, db: Db)
                 with path.open("xb") as destination:
                     saved.append(path)
                     destination.write(data)
-                result.append({"url":f"{PREFIX}{family_id}/{actor.id}/{filename}","type":"video" if extension=="mp4" else "image","size":len(data)})
-            return {"items":result}
+                kind = "video" if extension == "mp4" else ("document" if extension == "pdf" else "image")
+                result.append(
+                    {
+                        "url": f"{PREFIX}{family_id}/{actor.id}/{filename}",
+                        "type": kind,
+                        "size": len(data),
+                    }
+                )
+            return {"items": result}
     except Exception as exc:
         for path in saved:
             path.unlink(missing_ok=True)
         if exceeded:
             raise HTTPException(413, "Mỗi lần tải lên tối đa 100 MB.") from None
         if isinstance(exc, OSError):
-            raise HTTPException(503, "Không lưu được ảnh. Vui lòng thử lại sau.") from None
+            raise HTTPException(503, "Không lưu được tệp. Vui lòng thử lại sau.") from None
         from starlette.exceptions import HTTPException as StarletteHTTPException
+
         if isinstance(exc, StarletteHTTPException) and exc.status_code == 400:
-            raise HTTPException(400, "Dữ liệu tải lên không hợp lệ; chọn tối đa 20 ảnh, không thêm trường biểu mẫu khác.") from None
+            raise HTTPException(
+                400, "Dữ liệu tải lên không hợp lệ; chọn tối đa 20 tệp, không thêm trường biểu mẫu khác."
+            ) from None
         raise
 
 
@@ -181,6 +239,26 @@ def read_image(family_id: UUID, owner_id: UUID, filename: str, actor: Actor, db:
     path = image_path(family_id, owner_id, filename)
     url = f"{PREFIX}{family_id}/{owner_id}/{filename}"
     if not path.is_file() or (actor.id != owner_id and not referenced(db, family_id, url)):
-        raise HTTPException(404, "Không tìm thấy ảnh.")
-    return FileResponse(path, media_type={"jpg":"image/jpeg","png":"image/png","webp":"image/webp","mp4":"video/mp4"}[path.suffix[1:]],
-        headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff", "Content-Security-Policy":"default-src 'none'; sandbox"})
+        raise HTTPException(404, "Không tìm thấy tệp.")
+    ext = path.suffix[1:]
+    media_type = {
+        "jpg": "image/jpeg",
+        "png": "image/png",
+        "webp": "image/webp",
+        "mp4": "video/mp4",
+        "pdf": "application/pdf",
+    }[ext]
+    csp = (
+        "default-src 'self' 'unsafe-inline'; object-src 'self'"
+        if ext == "pdf"
+        else "default-src 'none'; sandbox"
+    )
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": csp,
+        },
+    )

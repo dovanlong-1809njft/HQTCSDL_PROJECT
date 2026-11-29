@@ -25,6 +25,24 @@ export function Dashboard() {
   ];
   const today = new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
 
+  function exportDashboardCsv() {
+    if (!rows.length) return;
+    const escape = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      ["Gia đình", "Thành viên", "Bài viết", "Sự kiện"].map(escape).join(","),
+      ...rows.map((r) => [r.family_name, r.member_count, r.post_count, r.event_count].map(escape).join(",")),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "thong-ke-hoat-dong-gia-dinh.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
   return <div className="dashboard">
     <div className="dashboard-heading"><div><p className="section-label">Chào {user.fullName},</p><h1>Không gian gia đình</h1></div><time className="dashboard-date"><Icon name="calendar-days" />{today}</time></div>
     <section className="welcome-panel" aria-label="Câu chuyện gia đình"><div><span className="welcome-label">Từ cội nguồn đến hôm nay</span><h2>Mỗi thế hệ là một phần<br />của câu chuyện gia đình.</h2><p>Kết nối qua gia phả. Gìn giữ qua những kỷ niệm.</p>{user.role !== "guest" && <Link className="btn btn--primary" to="/family-tree">Xem cây gia phả <Icon name="arrow-right" /></Link>}</div><div className="welcome-symbol" aria-hidden="true"><Icon name="network" /></div></section>
@@ -32,7 +50,7 @@ export function Dashboard() {
       <Link to="/family-tree" className="workspace-card card"><span className="workspace-icon"><Icon name="network" /></span><div><h3>Cây gia phả</h3><p>Tìm hiểu các thế hệ và mối quan hệ trong gia đình.</p><span className="workspace-action">Xem gia phả <Icon name="arrow-up-right" /></span></div><span className="workspace-number" aria-hidden="true">01</span></Link>
       <Link to="/heritage" className="workspace-card card"><span className="workspace-icon warm"><Icon name="book-open" /></span><div><h3>Di sản & Vinh danh</h3><p>Lưu lại câu chuyện, hình ảnh và đóng góp của các thế hệ.</p><span className="workspace-action">Mở kho di sản <Icon name="arrow-up-right" /></span></div><span className="workspace-number" aria-hidden="true">02</span></Link>
     </div></section>}
-    {canViewStatistics ? <section aria-labelledby="statistics-title" className="statistics-section"><div className="section-heading"><div><h2 id="statistics-title">Hoạt động gia đình</h2><p>{user.role === "admin" ? "Thống kê các gia đình trong hệ thống." : "Thống kê các gia đình có hồ sơ đã liên kết với bạn."}</p></div><button type="button" disabled={query.isFetching} onClick={() => query.refetch()} className="btn btn--secondary"><Icon name="refresh-cw" />{query.isFetching ? "Đang tải…" : "Làm mới"}</button></div>
+    {canViewStatistics ? <section aria-labelledby="statistics-title" className="statistics-section"><div className="section-heading"><div><h2 id="statistics-title">Hoạt động gia đình</h2><p>{user.role === "admin" ? "Thống kê các gia đình trong hệ thống." : "Thống kê các gia đình có hồ sơ đã liên kết với bạn."}</p></div><div className="flex flex-wrap items-center gap-2">{rows.length > 0 && <><button type="button" onClick={exportDashboardCsv} className="btn btn--secondary">Xuất CSV</button><button type="button" onClick={() => window.print()} className="btn btn--secondary">Xuất PDF</button></>}<button type="button" disabled={query.isFetching} onClick={() => query.refetch()} className="btn btn--secondary"><Icon name="refresh-cw" />{query.isFetching ? "Đang tải…" : "Làm mới"}</button></div></div>
       {query.isPending ? <p role="status" className="query-message">Đang tải thống kê…</p>
         : query.isError ? <p role="alert" className="form-error">{getApiErrorMessage(query.error)}</p>
           : rows.length === 0 ? <div className="empty-panel"><Icon name="house" /><p>Chưa có gia đình trong phạm vi thống kê của bạn.</p></div>

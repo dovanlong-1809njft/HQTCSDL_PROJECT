@@ -114,7 +114,7 @@ BEGIN
     USING (SELECT @EventId AS [EventId], @MemberId AS [MemberId]) AS src
         ON tgt.[EventId] = src.[EventId] AND tgt.[MemberId] = src.[MemberId]
     WHEN MATCHED THEN
-        UPDATE SET tgt.[RsvpStatus] = @RsvpStatus
+        UPDATE SET tgt.[RsvpStatus] = @RsvpStatus, tgt.[CreatedAt] = SYSUTCDATETIME()
     WHEN NOT MATCHED THEN
         INSERT ([EventId], [MemberId], [RsvpStatus])
         VALUES (@EventId, @MemberId, @RsvpStatus);

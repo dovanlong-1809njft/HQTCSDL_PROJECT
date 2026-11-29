@@ -74,7 +74,7 @@ def list_newsfeed(
         SELECT {POST_COLUMNS}
         FROM community.vw_NewsfeedPosts v
         WHERE FamilyId = :family_id
-        ORDER BY IsAnnouncement DESC, CreatedAt DESC, PostId
+        ORDER BY CreatedAt DESC, PostId DESC
         OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY
         """
     )

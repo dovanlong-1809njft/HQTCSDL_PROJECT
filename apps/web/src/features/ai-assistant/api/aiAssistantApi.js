@@ -51,3 +51,15 @@ export async function getRecommendations(payload) {
   const { data } = await api.post("/ai/recommendations", payload);
   return data;
 }
+
+// 6. Lấy danh sách lịch sử hỏi đáp AI từ bảng reports.AiChatMessages
+export async function getAiChatHistory(params, signal) {
+  const { data } = await api.get("/ai/chat-history", { params, signal });
+  return data;
+}
+
+// 7. Xóa 1 bản ghi lịch sử hỏi đáp AI
+export async function deleteAiChatMessage(messageId) {
+  await api.delete(`/ai/chat-history/${messageId}`);
+}
+

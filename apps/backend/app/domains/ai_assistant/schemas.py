@@ -205,3 +205,22 @@ class RecommendationResponse(BaseModel):
     related_members: list[RecommendedMemberItem]
     related_resources: list[SemanticSearchHit]
     ai_recommendation_note: str | None = None
+
+
+class AiChatHistoryItem(BaseModel):
+    id: UUID
+    family_id: UUID
+    family_name: str | None = None
+    user_id: UUID
+    user_name: str | None = None
+    query_type: str
+    question: str
+    answer: str
+    referenced_source_ids: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+class AiChatHistoryResponse(BaseModel):
+    family_id: UUID
+    total: int
+    items: list[AiChatHistoryItem]

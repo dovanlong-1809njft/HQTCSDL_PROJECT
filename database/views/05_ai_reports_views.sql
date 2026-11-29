@@ -66,55 +66,55 @@ BEGIN
     IF @DepthA = 0
     BEGIN
         RETURN CASE @DepthB
-            WHEN 1 THEN N'Trực hệ: A là Cha/Mẹ ruột của B (B gọi A là Bố/Cha/Mẹ, xưng Con)'
-            WHEN 2 THEN N'Trực hệ: A là Ông/Bà (nội/ngoại) của B (B gọi A là Ông/Bà, xưng Cháu)'
-            WHEN 3 THEN N'Trực hệ: A là Cụ (Cố) của B (B gọi A là Cụ/Cố, xưng Chắt)'
-            WHEN 4 THEN N'Trực hệ: A là Kỵ (Sơ) của B (B gọi A là Kỵ/Sơ, xưng Chút)'
-            ELSE CONCAT(N'Trực hệ: A là tổ tiên đời thứ ', @DepthB, N' tính từ B')
+            WHEN 1 THEN N'Bố mẹ — Con | B gọi (Hô) A: Bố / Mẹ (hoặc Thầy / U) — B tự xưng: Con'
+            WHEN 2 THEN N'Ông bà — Cháu | B gọi (Hô) A: Ông / Bà (Nội hoặc Ngoại) — B tự xưng: Cháu / Con'
+            WHEN 3 THEN N'Các đời trên (Đời thứ 4) | B gọi (Hô) A: Cụ — B tự xưng: Cháu / Chắt'
+            WHEN 4 THEN N'Các đời trên (Đời thứ 5) | B gọi (Hô) A: Kị — B tự xưng: Cháu / Chắt'
+            ELSE CONCAT(N'Tổ tiên trực hệ đời thứ ', @DepthB + 1, N' | B gọi (Hô) A: Cụ / Kị — B tự xưng: Cháu / Chắt')
         END;
     END;
 
     IF @DepthB = 0
     BEGIN
         RETURN CASE @DepthA
-            WHEN 1 THEN N'Trực hệ: A là Con ruột của B (A gọi B là Bố/Cha/Mẹ, xưng Con)'
-            WHEN 2 THEN N'Trực hệ: A là Cháu (nội/ngoại) của B (A gọi B là Ông/Bà, xưng Cháu)'
-            WHEN 3 THEN N'Trực hệ: A là Chắt của B (A gọi B là Cụ/Cố, xưng Chắt)'
-            WHEN 4 THEN N'Trực hệ: A là Chút của B (A gọi B là Kỵ/Sơ, xưng Chút)'
-            ELSE CONCAT(N'Trực hệ: A là hậu duệ cách B ', @DepthA, N' đời')
+            WHEN 1 THEN N'Con — Bố mẹ | A gọi (Hô) B: Bố / Mẹ (hoặc Thầy / U) — A tự xưng: Con'
+            WHEN 2 THEN N'Cháu — Ông bà | A gọi (Hô) B: Ông / Bà (Nội hoặc Ngoại) — A tự xưng: Cháu / Con'
+            WHEN 3 THEN N'Chắt — Cụ (Đời thứ 4) | A gọi (Hô) B: Cụ — A tự xưng: Cháu / Chắt'
+            WHEN 4 THEN N'Chắt/Chút — Kị (Đời thứ 5) | A gọi (Hô) B: Kị — A tự xưng: Cháu / Chắt'
+            ELSE CONCAT(N'Hậu duệ cách ', @DepthA, N' đời | A gọi (Hô) B: Cụ / Kị — A tự xưng: Cháu / Chắt')
         END;
     END;
 
     -- Quan hệ ngang hàng hoặc bàng hệ (cùng tổ tiên chung)
     IF @DepthA = 1 AND @DepthB = 1
-        RETURN N'Ngang hàng: Anh/Chị/Em ruột (cùng cha hoặc mẹ)';
+        RETURN N'Anh chị em ruột | Cách gọi (Hô): Anh / Chị / Em (đính kèm Cả, Hai, Ba... Út) — Cách tự xưng: Em / Anh / Chị';
 
     IF @DepthA = 1 AND @DepthB = 2
-        RETURN N'Bàng hệ: A là Bác/Chú/Cô/Cậu/Dì ruột của B (A ngang hàng cha/mẹ của B, B xưng Cháu)';
+        RETURN N'Bậc Bác / Chú / Cô / Cậu / Dì — Cháu | B gọi (Hô) A: Bác (anh/chị của bố hoặc chị của mẹ), Chú (em trai bố, vợ là Thím), Cô (em gái bố, chồng là Chú/Dượng), Cậu (anh/em trai mẹ, vợ là Mợ), Dì (em gái mẹ, chồng là Chú/Dượng) — B tự xưng: Cháu';
 
     IF @DepthA = 2 AND @DepthB = 1
-        RETURN N'Bàng hệ: A là Cháu ruột của B (B là Bác/Chú/Cô/Cậu/Dì ruột, ngang hàng cha/mẹ của A)';
+        RETURN N'Cháu — Bậc Bác / Chú / Cô / Cậu / Dì | A gọi (Hô) B: Bác (anh/chị của bố hoặc chị của mẹ), Chú (em trai bố, vợ là Thím), Cô (em gái bố, chồng là Chú/Dượng), Cậu (anh/em trai mẹ, vợ là Mợ), Dì (em gái mẹ, chồng là Chú/Dượng) — A tự xưng: Cháu';
 
     IF @DepthA = 1 AND @DepthB = 3
-        RETURN N'Bàng hệ: A là Ông/Bà trẻ (Bác/Chú/Cô/Cậu/Dì của cha/mẹ B), B là Cháu/Chắt họ';
+        RETURN N'Ông/Bà họ (bậc trên) — Cháu/Chắt | B gọi (Hô) A: Ông / Bà — B tự xưng: Cháu / Con';
 
     IF @DepthA = 3 AND @DepthB = 1
-        RETURN N'Bàng hệ: A là Cháu/Chắt họ, B là Ông/Bà trẻ (ngang hàng ông/bà của A)';
+        RETURN N'Cháu/Chắt — Ông/Bà họ (bậc trên) | A gọi (Hô) B: Ông / Bà — A tự xưng: Cháu / Con';
 
     IF @DepthA = 2 AND @DepthB = 2
-        RETURN N'Ngang hàng bàng hệ: Anh/Chị/Em họ (con chú con bác / con cô con cậu / con dì)';
+        RETURN N'Anh chị em họ | Cách gọi (Hô): Anh / Chị / Em (đính kèm Cả, Hai, Ba... Út theo thứ bậc chi họ) — Cách tự xưng: Em / Anh / Chị';
 
     IF @DepthA = 2 AND @DepthB = 3
-        RETURN N'Bàng hệ: A thuộc hàng Chú/Bác/Cô/Cậu/Dì họ của B (cùng cụ tổ, lệch 1 đời)';
+        RETURN N'Bậc Bác / Chú / Cô / Cậu / Dì họ — Cháu | B gọi (Hô) A: Bác / Chú / Cô / Cậu / Dì — B tự xưng: Cháu';
 
     IF @DepthA = 3 AND @DepthB = 2
-        RETURN N'Bàng hệ: A là Cháu họ của B (B thuộc hàng Chú/Bác/Cô/Cậu/Dì họ của A, cùng cụ tổ)';
+        RETURN N'Cháu — Bậc Bác / Chú / Cô / Cậu / Dì họ | A gọi (Hô) B: Bác / Chú / Cô / Cậu / Dì — A tự xưng: Cháu';
 
     IF @DepthA = 3 AND @DepthB = 3
-        RETURN N'Ngang hàng bàng hệ: Anh/Chị/Em họ đời thứ 3 (cùng cụ tổ, cháu chú cháu bác)';
+        RETURN N'Anh chị em họ (đời thứ 3) | Cách gọi (Hô): Anh / Chị / Em (đính kèm Cả, Hai, Ba... Út) — Cách tự xưng: Em / Anh / Chị';
 
     IF @DepthA = @DepthB
-        RETURN CONCAT(N'Ngang hàng bàng hệ: Anh/Chị/Em họ (cùng tổ tiên cách ', @DepthA, N' đời)');
+        RETURN CONCAT(N'Anh chị em họ (cùng tổ tiên cách ', @DepthA, N' đời) | Cách gọi (Hô): Anh / Chị / Em (Cả, Hai, Ba... Út) — Cách tự xưng: Em / Anh / Chị');
 
     RETURN CONCAT(
         N'Họ hàng bàng hệ: A cách tổ tiên chung ', @DepthA,

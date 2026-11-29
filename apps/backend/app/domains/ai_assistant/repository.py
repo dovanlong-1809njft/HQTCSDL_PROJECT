@@ -342,3 +342,68 @@ def recommend_related_family_members(
         .all()
     )
     return [dict(r) for r in rows]
+
+
+def list_ai_chat_history(
+    db: Session,
+    *,
+    family_id: UUID,
+    query_type: str | None = None,
+    user_id: UUID | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Đọc lịch sử hỏi đáp AI từ bảng reports.AiChatMessages, mới nhất lên trên cùng."""
+    stmt = text(
+        """
+        SELECT TOP (:limit)
+            m.[Id]                  AS [Id],
+            m.[FamilyId]            AS [FamilyId],
+            f.[Name]                AS [FamilyName],
+            m.[UserId]              AS [UserId],
+            u.[FullName]            AS [UserName],
+            m.[QueryType]           AS [QueryType],
+            m.[Question]            AS [Question],
+            m.[Answer]              AS [Answer],
+            m.[ReferencedSourceIds] AS [ReferencedSourceIds],
+            m.[CreatedAt]           AS [CreatedAt]
+        FROM [reports].[AiChatMessages] m
+        LEFT JOIN [core].[Users] u ON u.[UserId] = m.[UserId]
+        LEFT JOIN [core].[Families] f ON f.[Id] = m.[FamilyId]
+        WHERE m.[FamilyId] = :family_id
+          AND (:query_type IS NULL OR m.[QueryType] = :query_type)
+          AND (:user_id IS NULL OR m.[UserId] = :user_id)
+        ORDER BY m.[CreatedAt] DESC, m.[Id] DESC
+        """
+    )
+    rows = (
+        db.execute(
+            stmt,
+            {
+                "limit": limit,
+                "family_id": str(family_id),
+                "query_type": query_type,
+                "user_id": str(user_id) if user_id else None,
+            },
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+def delete_ai_chat_message(
+    db: Session,
+    *,
+    message_id: UUID,
+    actor_id: UUID,
+    is_manager: bool = False,
+) -> bool:
+    """Xóa một bản ghi lịch sử chat AI (chủ sở hữu hoặc Admin/Trưởng họ)."""
+    if is_manager:
+        stmt = text("DELETE FROM [reports].[AiChatMessages] WHERE [Id] = :id")
+        res = db.execute(stmt, {"id": str(message_id)})
+    else:
+        stmt = text("DELETE FROM [reports].[AiChatMessages] WHERE [Id] = :id AND [UserId] = :actor")
+        res = db.execute(stmt, {"id": str(message_id), "actor": str(actor_id)})
+    db.commit()
+    return (res.rowcount or 0) > 0

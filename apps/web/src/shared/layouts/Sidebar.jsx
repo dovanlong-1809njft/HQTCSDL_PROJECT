@@ -3,15 +3,17 @@ import { NavLink } from "react-router-dom";
 import { Brand } from "@/shared/components/Brand";
 import { Icon } from "@/shared/components/Icon";
 import { useSiteSettings } from "@/features/admin-config/SiteSettings";
+import { useUnreadNotifications } from "@/features/notifications/Notifications";
 
 export function Sidebar({ role, open, onClose }) {
   const { settings } = useSiteSettings();
+  const { hasUnread } = useUnreadNotifications();
   const aside = useRef(null);
   const canManage = role === "admin" || role === "family_head";
   const links = [
     { label: "Tổng quan", icon: "layout-dashboard", to: "/dashboard" },
     { label: "Hồ sơ của tôi", icon: "users", to: "/profile" },
-    { label: "Thông báo", icon: "message-circle", to: "/notifications" },
+    { label: "Thông báo", icon: "message-circle", to: "/notifications", hasRedDot: hasUnread },
     ...(role !== "guest"
       ? [
           { label: "Cây gia phả", icon: "network", to: "/family-tree" },
@@ -79,6 +81,14 @@ export function Sidebar({ role, open, onClose }) {
     >
       <Icon name={item.icon} />
       <span>{item.label}</span>
+      {item.hasRedDot && (
+        <span
+          aria-hidden="true"
+          data-testid="notification-red-dot"
+          title="Có thông báo mới chưa đọc"
+          className="ml-1.5 inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500 ring-2 ring-red-100"
+        />
+      )}
       <Icon name="chevron-right" className="nav-chevron" />
     </NavLink>
   );

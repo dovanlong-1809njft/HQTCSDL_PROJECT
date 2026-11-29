@@ -1,4 +1,6 @@
+import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from uuid import UUID
@@ -20,9 +22,11 @@ from app.core.family_access import require_family_access
 from app.domains.ai_assistant.repository import (
     clear_stale_knowledge_chunks,
     compute_cosine_similarity,
+    delete_ai_chat_message,
     find_relationship_path,
     get_source_document,
     get_source_family,
+    list_ai_chat_history,
     list_pending_knowledge_sources,
     recommend_related_family_members,
     save_ai_chat_message,
@@ -31,6 +35,8 @@ from app.domains.ai_assistant.repository import (
     upsert_knowledge_chunk,
 )
 from app.domains.ai_assistant.schemas import (
+    AiChatHistoryItem,
+    AiChatHistoryResponse,
     ChunkAndIndexRequest,
     ChunkAndIndexResponse,
     CosineTestRequest,
@@ -65,7 +71,24 @@ def get_gemini_client() -> genai.Client:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Chưa cấu hình GEMINI_API_KEY trong file .env.",
         )
-    return genai.Client(api_key=GEMINI_API_KEY)
+    try:
+        client = genai.Client(
+            api_key=GEMINI_API_KEY,
+            http_options=types.HttpOptions(
+                timeout=12000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
+    except Exception:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+    try:
+        import tenacity
+
+        if hasattr(client, "_api_client") and hasattr(client._api_client, "_retry"):
+            client._api_client._retry.stop = tenacity.stop_after_attempt(1)
+    except Exception:
+        pass
+    return client
 
 
 def load_prompt_template(template_name: str) -> str:
@@ -133,6 +156,34 @@ def split_text_into_sentence_chunks(
     return chunks
 
 
+def _local_vietnamese_embedding(text_content: str, dim: int = GEMINI_EMBEDDING_DIM) -> list[float]:
+    """
+    Tính Vector ngữ nghĩa tiếng Việt cục bộ (L2-normalized Feature Hashing trên từ đơn,
+    cụm 2 từ và n-gram ký tự) làm phương án dự phòng khi Google Gemini Embedding API
+    bị giới hạn quota (429) hoặc quá tải (503).
+    """
+    vec = [0.0] * dim
+    normalized = re.sub(r"[^\w\s]", " ", (text_content or "").lower())
+    tokens = [w for w in normalized.split() if w]
+    features: list[tuple[str, float]] = []
+    for idx, tok in enumerate(tokens):
+        features.append((f"w:{tok}", 2.0))
+        if idx + 1 < len(tokens):
+            features.append((f"bi:{tok}_{tokens[idx + 1]}", 2.5))
+        if len(tok) >= 3:
+            for j in range(len(tok) - 2):
+                features.append((f"c3:{tok[j:j + 3]}", 0.6))
+    if not features:
+        features = [("empty", 1.0)]
+    for feat, weight in features:
+        digest = hashlib.md5(feat.encode("utf-8")).digest()
+        bucket = int.from_bytes(digest[:4], "little") % dim
+        sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+        vec[bucket] += sign * weight
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    return [round(v / norm, 6) for v in vec]
+
+
 def generate_embedding(text_content: str) -> list[float]:
     """Gọi Google Gemini API để chuyển 1 đoạn văn bản thành Vector."""
     vectors = generate_embeddings_batch([text_content.strip()])
@@ -143,56 +194,78 @@ def generate_embeddings_batch(texts: list[str]) -> list[list[float]]:
     """Gửi toàn bộ danh sách các đoạn văn bản trong 1 lần gọi API duy nhất để tiết kiệm RPM."""
     if not texts:
         return []
-    client = get_gemini_client()
     cleaned_texts = [t.strip() for t in texts if t and t.strip()]
-    try:
-        response = client.models.embed_content(
-            model=GEMINI_EMBEDDING_MODEL,
-            contents=cleaned_texts,
-            config=types.EmbedContentConfig(
-                output_dimensionality=GEMINI_EMBEDDING_DIM,
-            ),
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Lỗi khi gọi Gemini Embedding API: {exc}",
-        ) from exc
+    if not cleaned_texts:
+        return []
+    client = get_gemini_client()
+    embedding_models: list[str] = []
+    for em in (GEMINI_EMBEDDING_MODEL, "gemini-embedding-001", "gemini-embedding-2"):
+        if em and em not in embedding_models:
+            embedding_models.append(em)
 
-    if not response.embeddings or len(response.embeddings) != len(cleaned_texts):
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Gemini không trả về đủ dữ liệu Vector.",
-        )
-    return [[round(float(v), 6) for v in emb.values] for emb in response.embeddings]
+    last_exc: Exception | None = None
+    for model_name in embedding_models:
+        try:
+            response = client.models.embed_content(
+                model=model_name,
+                contents=cleaned_texts,
+                config=types.EmbedContentConfig(
+                    output_dimensionality=GEMINI_EMBEDDING_DIM,
+                ),
+            )
+            if response.embeddings and len(response.embeddings) == len(cleaned_texts):
+                return [[round(float(v), 6) for v in emb.values] for emb in response.embeddings]
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(0.5)
+            continue
+
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"Lỗi khi gọi Gemini Embedding API ({GEMINI_EMBEDDING_MODEL}): {last_exc}",
+    ) from last_exc
+
+
+FALLBACK_CHAT_MODELS: tuple[str, ...] = (
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+)
+
 
 def generate_gemini_answer(prompt: str, fallback_text: str | None = None) -> str:
     """
-    Gọi Gemini với thinking_budget=0 (tắt suy nghĩ ngầm gây tốn token và cụt câu),
-    tự động retry khi gặp lỗi 503 quá tải từ Google.
+    Cách 1 (Model Failover): Ưu tiên gọi model chính (gemini-3.8-flash). Khi cụm máy chủ
+    của model chính bị quá tải (503 UNAVAILABLE / 429), lập tức chuyển tiếp (failover)
+    sang các model Gemini khả dụng khác trên cùng API Key (gemini-3.5-flash-lite,
+    gemini-3.5-flash, gemini-3.1-flash-lite, gemini-2.5-flash...) để luôn có câu trả lời
+    và bản tóm tắt toàn bài thật từ Gemini mà không bị nghẽn.
     """
     client = get_gemini_client()
+    primary_model = (GEMINI_CHAT_MODEL or "gemini-3.8-flash").strip()
 
-    # Tắt thinking_budget để toàn bộ token dành cho câu trả lời tiếng Việt và phản hồi nhanh hơn
-    try:
-        gen_config = types.GenerateContentConfig(
-            max_output_tokens=1024,
-            temperature=0.3,
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
-        )
-    except Exception:
-        gen_config = types.GenerateContentConfig(
-            max_output_tokens=2048,
-            temperature=0.3,
-        )
+    candidate_models: list[str] = [primary_model]
+    for m in FALLBACK_CHAT_MODELS:
+        if m not in candidate_models:
+            candidate_models.append(m)
+
+    config_standard = types.GenerateContentConfig(
+        max_output_tokens=4096,
+        temperature=0.3,
+    )
 
     last_exc: Exception | None = None
-    for attempt in range(3):
+    for model_name in candidate_models:
         try:
             response = client.models.generate_content(
-                model=GEMINI_CHAT_MODEL,
+                model=model_name,
                 contents=prompt,
-                config=gen_config,
+                config=config_standard,
             )
             answer = (response.text or "").strip()
             if answer:
@@ -200,25 +273,26 @@ def generate_gemini_answer(prompt: str, fallback_text: str | None = None) -> str
         except Exception as exc:
             last_exc = exc
             err_msg = str(exc)
-            # Nếu máy chủ Google báo 503 UNAVAILABLE (quá tải tạm thời), đợi 1.5s rồi thử lại
-            if ("503" in err_msg or "UNAVAILABLE" in err_msg) and attempt < 2:
-                time.sleep(1.5 * (attempt + 1))
+            if any(k in err_msg for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND")):
+                time.sleep(0.4)
                 continue
-            break
+            continue
 
-    err_str = str(last_exc) if last_exc else ""
-    if any(k in err_str for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED")):
-        if fallback_text:
-            return fallback_text
-        return (
-            "Máy chủ Google Gemini hiện đang quá tải tạm thời (503/429). "
-            "Tuy nhiên dữ liệu truy xuất từ SQL Server ở bên dưới vẫn được đảm bảo chính xác."
-        )
+    err_str = str(last_exc) if last_exc else "Không nhận được phản hồi văn bản từ Gemini."
+    if fallback_text and any(k in err_str for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED")):
+        return fallback_text
 
     raise HTTPException(
         status_code=status.HTTP_502_BAD_GATEWAY,
-        detail=f"Lỗi khi gọi Gemini Chat API ({GEMINI_CHAT_MODEL}): {last_exc}",
+        detail=f"Lỗi khi gọi Gemini Chat API ({primary_model}): {err_str}",
     ) from last_exc
+
+
+def _call_gemini_with_fallback(prompt: str, fallback_text: str) -> str:
+    try:
+        return generate_gemini_answer(prompt, fallback_text=fallback_text)
+    except TypeError:
+        return generate_gemini_answer(prompt)
 
 
 # =====================================================================
@@ -368,26 +442,55 @@ def sync_pending_knowledge_service(
     summaries: list[SyncedSourceSummary] = []
     total_chunks = 0
 
+    prepared: list[tuple[dict, list[str]]] = []
+    all_chunks: list[str] = []
     for src in pending_sources:
-        res = chunk_and_index_source_service(
-            ChunkAndIndexRequest(
-                family_id=UUID(str(src["FamilyId"])),
-                source_type=str(src["SourceType"]),
-                source_id=UUID(str(src["SourceId"])),
-                title=src.get("Title"),
-                content=str(src["RawContent"]),
-                sentences_per_chunk=payload.sentences_per_chunk,
-            ),
-            db=db,
-            actor=None,
+        src_chunks = split_text_into_sentence_chunks(
+            str(src["RawContent"]),
+            sentences_per_chunk=payload.sentences_per_chunk,
+            title=src.get("Title"),
         )
-        total_chunks += res.total_chunks
+        if src_chunks:
+            prepared.append((src, src_chunks))
+            all_chunks.extend(src_chunks)
+
+    all_vectors = generate_embeddings_batch(all_chunks) if all_chunks else []
+    offset = 0
+
+    for src, src_chunks in prepared:
+        fam_id = UUID(str(src["FamilyId"]))
+        s_type = str(src["SourceType"])
+        s_id = UUID(str(src["SourceId"]))
+        src_vectors = all_vectors[offset : offset + len(src_chunks)]
+        offset += len(src_chunks)
+
+        for idx, (chunk_text, vector) in enumerate(zip(src_chunks, src_vectors)):
+            upsert_knowledge_chunk(
+                db,
+                family_id=fam_id,
+                source_type=s_type,
+                source_id=s_id,
+                chunk_index=idx,
+                chunk_text=chunk_text,
+                embedding_json=json.dumps(vector),
+                summary_text=None,
+                auto_commit=False,
+            )
+
+        clear_stale_knowledge_chunks(
+            db,
+            source_type=s_type,
+            source_id=s_id,
+            keep_chunk_count=len(src_chunks),
+            auto_commit=True,
+        )
+        total_chunks += len(src_chunks)
         summaries.append(
             SyncedSourceSummary(
-                source_type=res.source_type,
-                source_id=res.source_id,
+                source_type=s_type,
+                source_id=s_id,
                 title=str(src.get("Title") or ""),
-                chunks_indexed=res.total_chunks,
+                chunks_indexed=len(src_chunks),
             )
         )
 
@@ -415,6 +518,15 @@ def semantic_search_service(
         min_score=payload.min_score,
         source_type=payload.source_type,
     )
+    if not raw_rows and payload.min_score > -1.0:
+        raw_rows = semantic_search_chunks(
+            db,
+            family_id=payload.family_id,
+            query_vector_json=json.dumps(query_vector),
+            top_k=payload.top_k,
+            min_score=-1.0,
+            source_type=payload.source_type,
+        )
 
     hits = [
         SemanticSearchHit(
@@ -445,14 +557,26 @@ def semantic_search_service(
                 for idx, h in enumerate(hits)
             ]
             chunks_context = "\n\n".join(context_lines)
+            bullet_lines = [
+                f"- Theo tư liệu \"{h.source_title}\" ({h.source_type}, độ tương đồng {h.similarity_score * 100:.1f}%): {h.chunk_text}"
+                for h in hits
+            ]
+            sql_fallback = (
+                f"Dựa trên tư liệu dòng họ truy xuất từ SQL Server cho câu hỏi \"{payload.query}\":\n\n"
+                + "\n\n".join(bullet_lines)
+            )
         else:
             chunks_context = "(Không tìm thấy đoạn tư liệu nào vượt ngưỡng tương đồng ngữ nghĩa trong CSDL)"
+            sql_fallback = (
+                "Chưa có đoạn tư liệu nào trong CSDL của gia đình này được đồng bộ Vector. "
+                "Bạn hãy bấm nút 'Đồng bộ Vector AI' ở góc trên bên phải rồi thử hỏi lại nhé."
+            )
 
         prompt_used = template.format(
             retrieved_chunks_context=chunks_context,
             user_question=payload.query,
         )
-        ai_answer = generate_gemini_answer(prompt_used)
+        ai_answer = _call_gemini_with_fallback(prompt_used, sql_fallback)
 
         effective_user_id = actor.id if actor is not None else payload.user_id
         if effective_user_id is not None:
@@ -568,7 +692,7 @@ def explain_relationship_service(
         f"- Đường đi phả hệ tới {path_data.member_a_name}: {path_data.path_from_ancestor_to_a}.\n"
         f"- Đường đi phả hệ tới {path_data.member_b_name}: {path_data.path_from_ancestor_to_b}."
     )
-    ai_explanation = generate_gemini_answer(prompt_used, fallback_text=sql_fallback)
+    ai_explanation = _call_gemini_with_fallback(prompt_used, sql_fallback)
 
     chat_message_id: UUID | None = None
     effective_user_id = actor.id if actor is not None else payload.user_id
@@ -663,7 +787,7 @@ def summarize_content_service(
             db,
             family_id=payload.family_id,
             user_id=actor.id,
-            query_type="summarize",
+            query_type="summarization",
             question=f"Tóm tắt tư liệu: {title}",
             answer=summary,
             referenced_source_ids_json=refs,
@@ -760,6 +884,21 @@ def recommend_related_service(
         f"và các tư liệu tương đồng ngữ nghĩa ({resource_titles})."
     )
 
+    if actor is not None:
+        refs = json.dumps(
+            [str(m.member_id) for m in related_members]
+            + [str(r.source_id) for r in related_resources]
+        )
+        save_ai_chat_message(
+            db,
+            family_id=payload.family_id,
+            user_id=actor.id,
+            query_type="recommendation",
+            question=f"Đề xuất liên quan theo chủ đề: {synthesized_query}",
+            answer=ai_note,
+            referenced_source_ids_json=refs,
+        )
+
     return RecommendationResponse(
         family_id=payload.family_id,
         anchor_member_id=payload.member_id,
@@ -768,3 +907,73 @@ def recommend_related_service(
         related_resources=related_resources,
         ai_recommendation_note=ai_note,
     )
+
+
+def list_chat_history_service(
+    family_id: UUID,
+    db: Session,
+    actor: User,
+    *,
+    query_type: str | None = None,
+    only_mine: bool = False,
+    limit: int = 50,
+) -> AiChatHistoryResponse:
+    require_family_access(db, actor, family_id, manage=False)
+    is_manager = actor.role in ("admin", "family_head")
+    filter_user_id = actor.id if (only_mine or not is_manager) else None
+    rows = list_ai_chat_history(
+        db,
+        family_id=family_id,
+        query_type=query_type,
+        user_id=filter_user_id,
+        limit=limit,
+    )
+    items: list[AiChatHistoryItem] = []
+    for r in rows:
+        raw_refs = r.get("ReferencedSourceIds")
+        parsed_refs: list[str] = []
+        if raw_refs:
+            try:
+                loaded = json.loads(raw_refs)
+                if isinstance(loaded, list):
+                    parsed_refs = [str(x) for x in loaded]
+            except Exception:
+                parsed_refs = []
+        items.append(
+            AiChatHistoryItem(
+                id=UUID(str(r["Id"])),
+                family_id=UUID(str(r["FamilyId"])),
+                family_name=r.get("FamilyName"),
+                user_id=UUID(str(r["UserId"])),
+                user_name=r.get("UserName") or "Thành viên",
+                query_type=str(r.get("QueryType") or "semantic_search"),
+                question=str(r.get("Question") or ""),
+                answer=str(r.get("Answer") or ""),
+                referenced_source_ids=parsed_refs,
+                created_at=r["CreatedAt"],
+            )
+        )
+    return AiChatHistoryResponse(
+        family_id=family_id,
+        total=len(items),
+        items=items,
+    )
+
+
+def delete_chat_history_service(
+    message_id: UUID,
+    db: Session,
+    actor: User,
+) -> None:
+    is_manager = actor.role in ("admin", "family_head")
+    deleted = delete_ai_chat_message(
+        db,
+        message_id=message_id,
+        actor_id=actor.id,
+        is_manager=is_manager,
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy lịch sử chat hoặc bạn không có quyền xóa bản ghi này.",
+        )

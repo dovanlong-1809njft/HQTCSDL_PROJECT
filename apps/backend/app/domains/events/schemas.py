@@ -64,6 +64,10 @@ class GalleryCreateRequest(BaseModel):
     @classmethod
     def http_url(cls,value):
         value=value.strip()
+        if any(c.isspace() or c == "\\" or ord(c) < 32 for c in value):
+            raise ValueError("URL ảnh không hợp lệ.")
+        if value.startswith("/media/") and not value.startswith("//"):
+            return value
         TypeAdapter(HttpUrl).validate_python(value)
         return value
 

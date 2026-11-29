@@ -1,11 +1,13 @@
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import require_role
 from app.domains.ai_assistant.schemas import (
+    AiChatHistoryResponse,
     ChunkAndIndexRequest,
     ChunkAndIndexResponse,
     CosineTestRequest,
@@ -27,8 +29,10 @@ from app.domains.ai_assistant.schemas import (
 )
 from app.domains.ai_assistant.services import (
     chunk_and_index_source_service,
+    delete_chat_history_service,
     embed_and_upsert_chunk_service,
     explain_relationship_service,
+    list_chat_history_service,
     recommend_related_service,
     semantic_search_service,
     summarize_content_service,
@@ -133,3 +137,33 @@ def recommend_related(
 ) -> RecommendationResponse:
     """Tuần 2: AI đề xuất các thành viên và tài nguyên di sản/bài viết liên quan."""
     return recommend_related_service(payload, db, actor=current_user)
+
+
+@router.get("/chat-history", response_model=AiChatHistoryResponse)
+def get_chat_history(
+    family_id: UUID,
+    current_user: Reader,
+    db: Annotated[Session, Depends(get_db)],
+    query_type: str | None = Query(default=None),
+    only_mine: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> AiChatHistoryResponse:
+    """Lấy lịch sử hỏi đáp với Trợ lý AI từ bảng reports.AiChatMessages."""
+    return list_chat_history_service(
+        family_id=family_id,
+        db=db,
+        actor=current_user,
+        query_type=query_type,
+        only_mine=only_mine,
+        limit=limit,
+    )
+
+
+@router.delete("/chat-history/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_chat_history(
+    message_id: UUID,
+    current_user: Reader,
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    """Xóa một bản ghi lịch sử hỏi đáp AI."""
+    delete_chat_history_service(message_id, db, actor=current_user)

@@ -24,9 +24,53 @@ Nhiệm vụ của bạn là giải thích mối quan hệ họ hàng và cách 
 === CÂU HỎI / YÊU CẦU CỦA NGƯỜI DÙNG ===
 {user_question}
 
+=== BẢNG QUY CHUẨN XƯNG HÔ GIA TỘC VIỆT NAM (BẮT BUỘC ÁP DỤNG) ===
+Khi xác định Mối quan hệ, Cách gọi (Hô) và Cách tự xưng giữa hai thành viên, BẮT BUỘC đối chiếu theo đúng bảng quy chuẩn sau (kết hợp với nhánh nội/ngoại, chi trưởng/chi thứ, năm sinh và tên đệm trong đường đi phả hệ):
+1. Bố mẹ:
+   - Cách gọi (Hô): Bố / Mẹ (hoặc Thầy / U ở vùng quê cũ)
+   - Cách tự xưng: Con
+2. Ông bà:
+   - Cách gọi (Hô): Ông / Bà (Nội hoặc Ngoại)
+   - Cách tự xưng: Cháu / Con
+3. Các đời trên nữa:
+   - Cách gọi (Hô): Cụ (đời thứ 4, cách 3 thế hệ) -> Kị (đời thứ 5, cách 4 thế hệ)
+   - Cách tự xưng: Cháu / Chắt
+4. Anh/Chị của Bố:
+   - Cách gọi (Hô): Bác (kể cả anh trai hay chị gái của bố)
+   - Cách tự xưng: Cháu
+5. Em trai của Bố:
+   - Cách gọi (Hô): Chú (vợ của chú gọi là Thím)
+   - Cách tự xưng: Cháu
+6. Em gái của Bố:
+   - Cách gọi (Hô): Cô (chồng của cô gọi là Chú hoặc Dượng)
+   - Cách tự xưng: Cháu
+7. Anh/Em trai của Mẹ:
+   - Cách gọi (Hô): Cậu (vợ của cậu gọi là Mợ)
+   - Cách tự xưng: Cháu
+8. Chị của Mẹ:
+   - Cách gọi (Hô): Bác (chồng của bác gọi là Bác)
+   - Cách tự xưng: Cháu
+9. Em gái của Mẹ:
+   - Cách gọi (Hô): Dì (chồng của dì gọi là Chú hoặc Dượng)
+   - Cách tự xưng: Cháu
+10. Anh chị em ruột/họ:
+    - Cách gọi (Hô): Anh / Chị / Em (đính kèm Cả, Hai, Ba... Út theo thứ bậc chi trưởng/chi thứ hoặc năm sinh)
+    - Cách tự xưng: Em / Anh / Chị
+
 === YÊU CẦU TRẢ LỜI ===
 Hãy trả lời bằng tiếng Việt tự nhiên, ấm áp, trang trọng và rõ ràng theo cấu trúc 3 phần:
-1. **Kết luận mối quan hệ & Cách xưng hô**: Nêu rõ {member_a_name} là gì của {member_b_name}, cách gọi và cách xưng của hai bên (chú ý vai vế theo thế hệ, chi trưởng/chi thứ và năm sinh nếu cùng thế hệ).
-2. **Giải thích đường đi huyết thống / hôn nhân**: Dẫn chứng cụ thể từ Tổ tiên chung gần nhất ({common_ancestor_name}) qua từng đời đến hai thành viên dựa trên đường đi phả hệ ở trên.
-3. **Ý nghĩa văn hóa gia tộc**: Giải thích ngắn gọn quy tắc vai vế trong gia đình Việt Nam áp dụng cho trường hợp này (ví dụ: trực hệ, bàng hệ, con chú con bác, hoặc dâu rể trong họ).
+1. Kết luận Mối quan hệ, Cách gọi (Hô) và Cách tự xưng:
+   - Mối quan hệ giữa {member_a_name} và {member_b_name}
+   - Cách gọi (Hô) và Cách tự xưng của {member_a_name} đối với {member_b_name}
+   - Cách gọi (Hô) và Cách tự xưng của {member_b_name} đối với {member_a_name}
+   (Trình bày đúng theo từ ngữ trong Bảng quy chuẩn xưng hô ở trên).
+2. Giải thích đường đi huyết thống / hôn nhân: Dẫn chứng cụ thể từ Tổ tiên chung gần nhất ({common_ancestor_name}) qua từng đời đến hai thành viên dựa trên đường đi phả hệ ở trên.
+3. Ý nghĩa văn hóa gia tộc: Giải thích ngắn gọn quy tắc vai vế trong gia đình Việt Nam áp dụng cho trường hợp này (trực hệ, bàng hệ bên nội/ngoại, thứ bậc chi trưởng/chi thứ, hoặc dâu rể trong họ).
 Không bịa đặt thêm nhân vật hoặc thông tin ngoài dữ liệu SQL đã cung cấp.
+
+
+=== LƯU Ý QUAN TRỌNG VỀ ĐỊNH DẠNG ===
+1. CHỈ trả về văn bản thuần túy (plain text).
+2. TUYỆT ĐỐI KHÔNG sử dụng ký tự định dạng Markdown (không dùng dấu ### cho tiêu đề, không dùng dấu ** hoặc * để in đậm/in nghiêng, không dùng dấu ---).
+3. TUYỆT ĐỐI KHÔNG sử dụng cú pháp toán học LaTeX (như $$ hay \rightarrow). Nếu cần vẽ sơ đồ đường đi, chỉ dùng chữ và dấu mũi tên thường (ví dụ: A -> B -> C).
+4. Phân cách các ý bằng cách xuống dòng bình thường.

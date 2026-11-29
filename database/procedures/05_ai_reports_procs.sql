@@ -632,8 +632,7 @@ BEGIN
         [UpdatedAt]   = SYSUTCDATETIME()
     WHERE [FamilyId]   = @FamilyId
       AND [SourceType] = @SourceType
-      AND [SourceId]   = @SourceId
-      AND [ChunkIndex] = 0;
+      AND [SourceId]   = @SourceId;
 
     SELECT @@ROWCOUNT AS UpdatedChunkCount;
 END;
