@@ -254,6 +254,7 @@ BEGIN
                m.[FamilyId],
                m.[BranchId],
                m.[FullName],
+               m.[Gender],
                m.[BirthDate],
                m.[Location],
                CASE WHEN @RootMemberId IS NULL
@@ -291,6 +292,7 @@ BEGIN
     )
     SELECT b.[Id],
            b.[FullName],
+           b.[Gender],
            b.[BirthDate],
            b.[Location],
            b.[FamilyId],

@@ -639,14 +639,19 @@ def explain_relationship_service(
             detail="Không tìm thấy dữ liệu thành viên để tra cứu quan hệ.",
         )
 
+    raw_senior = row.get("IsBBranchSenior")
+    is_b_senior: bool | None = bool(raw_senior) if raw_senior is not None else None
+
     path_data = RelationshipPathData(
         member_a_id=UUID(str(row["MemberAId"])),
         member_a_name=str(row["MemberAName"]),
         member_a_birth_date=row.get("MemberABirthDate"),
+        member_a_gender=row.get("MemberAGender"),
         member_a_branch_name=row.get("MemberABranchName"),
         member_b_id=UUID(str(row["MemberBId"])),
         member_b_name=str(row["MemberBName"]),
         member_b_birth_date=row.get("MemberBBirthDate"),
+        member_b_gender=row.get("MemberBGender"),
         member_b_branch_name=row.get("MemberBBranchName"),
         relationship_category=str(row["RelationshipCategory"]),
         common_ancestor_id=UUID(str(row["CommonAncestorId"])) if row.get("CommonAncestorId") else None,
@@ -654,9 +659,28 @@ def explain_relationship_service(
         depth_from_ancestor_to_a=row.get("DepthFromAncestorToA"),
         depth_from_ancestor_to_b=row.get("DepthFromAncestorToB"),
         total_generation_distance=row.get("TotalGenerationDistance"),
+        lineage_side=row.get("LineageSide"),
+        is_b_branch_senior=is_b_senior,
         path_from_ancestor_to_a=str(row.get("PathFromAncestorToA") or row["MemberAName"]),
         path_from_ancestor_to_b=str(row.get("PathFromAncestorToB") or row["MemberBName"]),
         suggested_kinship=str(row["SuggestedKinship"]),
+    )
+
+    gender_labels = {"male": "Nam", "female": "Nữ", "other": "Khác"}
+    lineage_labels = {
+        "paternal": "Bên Nội (paternal — nút cha là Nam)",
+        "maternal": "Bên Ngoại (maternal — nút mẹ là Nữ)",
+        "direct": "Trực hệ (direct)",
+        "marriage": "Hôn nhân trực tiếp (marriage)",
+        "affinal": "Thông gia / Dâu rể (affinal)",
+        "unknown": "Chưa xác định",
+    }
+    seniority_label = (
+        "Nhánh B vai Trên / Lớn hơn nhánh A (IsBBranchSenior = 1)"
+        if path_data.is_b_branch_senior is True
+        else "Nhánh B vai Dưới / Nhỏ hơn nhánh A (IsBBranchSenior = 0)"
+        if path_data.is_b_branch_senior is False
+        else "Không áp dụng / Cùng bậc hoặc chưa phân định"
     )
 
     template = load_prompt_template("relationship_explanation.txt")
@@ -668,9 +692,11 @@ def explain_relationship_service(
     prompt_used = template.format(
         member_a_name=path_data.member_a_name,
         member_a_birth_date=str(path_data.member_a_birth_date or "Chưa rõ"),
+        member_a_gender=gender_labels.get(str(path_data.member_a_gender or ""), "Chưa rõ"),
         member_a_branch=str(path_data.member_a_branch_name or "Chưa phân nhánh"),
         member_b_name=path_data.member_b_name,
         member_b_birth_date=str(path_data.member_b_birth_date or "Chưa rõ"),
+        member_b_gender=gender_labels.get(str(path_data.member_b_gender or ""), "Chưa rõ"),
         member_b_branch=str(path_data.member_b_branch_name or "Chưa phân nhánh"),
         relationship_category=path_data.relationship_category,
         common_ancestor_name=str(path_data.common_ancestor_name or "Không áp dụng / Qua hôn nhân"),
@@ -679,6 +705,8 @@ def explain_relationship_service(
         total_generation_distance=str(
             path_data.total_generation_distance if path_data.total_generation_distance is not None else "N/A"
         ),
+        lineage_side=lineage_labels.get(str(path_data.lineage_side or ""), str(path_data.lineage_side or "Chưa rõ")),
+        is_b_branch_senior=seniority_label,
         path_to_a=path_data.path_from_ancestor_to_a,
         path_to_b=path_data.path_from_ancestor_to_b,
         suggested_kinship=path_data.suggested_kinship,

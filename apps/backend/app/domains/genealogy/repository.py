@@ -69,7 +69,7 @@ def records(db, actor, family_id, resource, q, offset, limit):
         "branches": ("core.Branches", "Id AS id,Name AS name", "Name"),
         "members": (
             "genealogy.Members",
-            "Id AS id,FullName AS name,BranchId AS branch_id,BirthDate AS birth_date,Location AS location,UserId AS user_id",
+            "Id AS id,FullName AS name,Gender AS gender,BranchId AS branch_id,BirthDate AS birth_date,Location AS location,UserId AS user_id",
             "FullName",
         ),
     }[resource]

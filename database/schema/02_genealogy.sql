@@ -14,6 +14,8 @@ BEGIN
         [BranchId] UNIQUEIDENTIFIER NULL,
         [UserId] UNIQUEIDENTIFIER NULL,
         [FullName] NVARCHAR(200) NOT NULL,
+        [Gender] NVARCHAR(10) NULL
+            CONSTRAINT [CK_Members_Gender] CHECK ([Gender] IN (N'male', N'female', N'other')),
         [BirthDate] DATE NULL,
         [Location] NVARCHAR(300) NULL,
         [CreatedAt] DATETIME2(0) NOT NULL
@@ -27,6 +29,50 @@ BEGIN
             REFERENCES [core].[Users] ([UserId])
     );
 END;
+GO
+
+IF COL_LENGTH(N'genealogy.Members', N'Gender') IS NULL
+BEGIN
+    ALTER TABLE [genealogy].[Members]
+        ADD [Gender] NVARCHAR(10) NULL
+            CONSTRAINT [CK_Members_Gender] CHECK ([Gender] IN (N'male', N'female', N'other'));
+END;
+GO
+
+-- Đồng bộ tự động giới tính cho 22 thành viên mẫu nếu cột Gender mới được thêm vào DB đang chạy
+UPDATE [genealogy].[Members]
+SET [Gender] = N'male'
+WHERE [Gender] IS NULL
+  AND [Id] IN (
+      '44444444-4444-4444-4444-000000000001', -- Nguyễn Văn Cẩn
+      '44444444-4444-4444-4444-000000000003', -- Nguyễn Văn Trường
+      '44444444-4444-4444-4444-000000000005', -- Nguyễn Văn Hùng
+      '44444444-4444-4444-4444-000000000007', -- Nguyễn Văn Phúc
+      '44444444-4444-4444-4444-000000000010', -- Hoàng Văn Đức
+      '44444444-4444-4444-4444-000000000012', -- Nguyễn Văn Minh
+      '44444444-4444-4444-4444-000000000014', -- Đỗ Hoàng Nam
+      '44444444-4444-4444-4444-000000000015', -- Nguyễn Quốc Khánh
+      '44444444-4444-4444-4444-000000000016', -- Nguyễn Gia An
+      '44444444-4444-4444-4444-000000000017', -- Đỗ Minh Khôi
+      '44444444-4444-4444-4444-000000000018', -- Lê Minh Khai
+      '44444444-4444-4444-4444-000000000020'  -- Lê Minh Tuấn
+  );
+
+UPDATE [genealogy].[Members]
+SET [Gender] = N'female'
+WHERE [Gender] IS NULL
+  AND [Id] IN (
+      '44444444-4444-4444-4444-000000000002', -- Lê Thị Tâm
+      '44444444-4444-4444-4444-000000000004', -- Trần Thị Mai
+      '44444444-4444-4444-4444-000000000006', -- Nguyễn Thị Lan
+      '44444444-4444-4444-4444-000000000008', -- Phạm Thị Hoa
+      '44444444-4444-4444-4444-000000000009', -- Nguyễn Thị Hạnh
+      '44444444-4444-4444-4444-000000000011', -- Bùi Minh Châu
+      '44444444-4444-4444-4444-000000000013', -- Nguyễn Thị Thảo
+      '44444444-4444-4444-4444-000000000019', -- Ngô Thị Bình
+      '44444444-4444-4444-4444-000000000021', -- Đặng Thị Ngọc
+      '44444444-4444-4444-4444-000000000022'  -- Lê Thu Hà
+  );
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE [name] = N'UX_Members_UserId' AND [object_id] = OBJECT_ID(N'genealogy.Members'))

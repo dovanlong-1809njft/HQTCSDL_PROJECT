@@ -205,6 +205,8 @@ BEGIN
         @NameB       NVARCHAR(200),
         @BirthA      DATE,
         @BirthB      DATE,
+        @GenderA     NVARCHAR(10),
+        @GenderB     NVARCHAR(10),
         @BranchNameA NVARCHAR(200),
         @BranchNameB NVARCHAR(200);
 
@@ -212,6 +214,7 @@ BEGIN
         @FamilyA     = m.[FamilyId],
         @NameA       = m.[FullName],
         @BirthA      = m.[BirthDate],
+        @GenderA     = m.[Gender],
         @BranchNameA = b.[Name]
     FROM [genealogy].[Members] AS m
     LEFT JOIN [core].[Branches] AS b ON b.[Id] = m.[BranchId]
@@ -221,6 +224,7 @@ BEGIN
         @FamilyB     = m.[FamilyId],
         @NameB       = m.[FullName],
         @BirthB      = m.[BirthDate],
+        @GenderB     = m.[Gender],
         @BranchNameB = b.[Name]
     FROM [genealogy].[Members] AS m
     LEFT JOIN [core].[Branches] AS b ON b.[Id] = m.[BranchId]
@@ -300,10 +304,12 @@ BEGIN
             @MemberAId                                          AS [MemberAId],
             @NameA                                              AS [MemberAName],
             @BirthA                                             AS [MemberABirthDate],
+            @GenderA                                            AS [MemberAGender],
             @BranchNameA                                        AS [MemberABranchName],
             @MemberBId                                          AS [MemberBId],
             @NameB                                              AS [MemberBName],
             @BirthB                                             AS [MemberBBirthDate],
+            @GenderB                                            AS [MemberBGender],
             @BranchNameB                                        AS [MemberBBranchName],
             CAST(N'self' AS NVARCHAR(30))                       AS [RelationshipCategory],
             @MemberAId                                          AS [CommonAncestorId],
@@ -311,9 +317,11 @@ BEGIN
             0                                                   AS [DepthFromAncestorToA],
             0                                                   AS [DepthFromAncestorToB],
             0                                                   AS [TotalGenerationDistance],
+            CAST(N'direct' AS NVARCHAR(20))                     AS [LineageSide],
+            CAST(NULL AS BIT)                                   AS [IsBBranchSenior],
             @NameA                                              AS [PathFromAncestorToA],
             @NameB                                              AS [PathFromAncestorToB],
-            [genealogy].[fn_SuggestVietnameseKinship](0, 0)     AS [SuggestedKinship];
+            [genealogy].[fn_ResolveVietnameseKinship](0, 0, @GenderA, @GenderB, NULL, NULL) AS [SuggestedKinship];
         RETURN;
     END;
 
@@ -330,14 +338,32 @@ BEGIN
            OR (mr.[Spouse1Id] = @MemberBId AND mr.[Spouse2Id] = @MemberAId)
     )
     BEGIN
+        DECLARE @MarriageKinship NVARCHAR(400);
+        SET @MarriageKinship = CONCAT(
+            N'Quan hệ Hôn nhân trực tiếp: ',
+            CASE
+                WHEN @GenderA = N'male' AND @GenderB = N'female'
+                    THEN N'A là Chồng, B là Vợ (A gọi B: Vợ / Em — tự xưng: Chồng / Anh; B gọi A: Chồng / Anh — tự xưng: Vợ / Em)'
+                WHEN @GenderA = N'female' AND @GenderB = N'male'
+                    THEN N'A là Vợ, B là Chồng (A gọi B: Chồng / Anh — tự xưng: Vợ / Em; B gọi A: Vợ / Em — tự xưng: Chồng / Anh)'
+                ELSE N'Vợ — Chồng (gọi Vợ/Chồng hoặc Anh/Em)'
+            END,
+            CASE WHEN @MarriedDate IS NOT NULL
+                 THEN CONCAT(N' — Kết hôn ngày ', CONVERT(NVARCHAR(10), @MarriedDate, 120))
+                 ELSE N''
+            END
+        );
+
         SELECT
             @MemberAId                                          AS [MemberAId],
             @NameA                                              AS [MemberAName],
             @BirthA                                             AS [MemberABirthDate],
+            @GenderA                                            AS [MemberAGender],
             @BranchNameA                                        AS [MemberABranchName],
             @MemberBId                                          AS [MemberBId],
             @NameB                                              AS [MemberBName],
             @BirthB                                             AS [MemberBBirthDate],
+            @GenderB                                            AS [MemberBGender],
             @BranchNameB                                        AS [MemberBBranchName],
             CAST(N'marriage' AS NVARCHAR(30))                   AS [RelationshipCategory],
             CAST(NULL AS UNIQUEIDENTIFIER)                      AS [CommonAncestorId],
@@ -345,16 +371,11 @@ BEGIN
             0                                                   AS [DepthFromAncestorToA],
             0                                                   AS [DepthFromAncestorToB],
             0                                                   AS [TotalGenerationDistance],
+            CAST(N'marriage' AS NVARCHAR(20))                   AS [LineageSide],
+            CAST(NULL AS BIT)                                   AS [IsBBranchSenior],
             CONCAT(@NameA, N' <==> ', @NameB)                   AS [PathFromAncestorToA],
             CONCAT(@NameB, N' <==> ', @NameA)                   AS [PathFromAncestorToB],
-            CONCAT(
-                N'Quan hệ Hôn nhân: Vợ — Chồng (', @NameA, N' và ', @NameB,
-                CASE WHEN @MarriedDate IS NOT NULL
-                     THEN CONCAT(N', kết hôn ngày ', CONVERT(NVARCHAR(10), @MarriedDate, 120))
-                     ELSE N''
-                END,
-                N')'
-            )                                                   AS [SuggestedKinship];
+            @MarriageKinship                                    AS [SuggestedKinship];
         RETURN;
     END;
 
@@ -379,6 +400,7 @@ BEGIN
       AND cb.[DescendantId] = @MemberBId
     ORDER BY
         (ca.[Depth] + cb.[Depth]) ASC,
+        CASE WHEN anc.[Gender] = N'male' THEN 0 ELSE 1 END ASC,
         ca.[Depth] ASC,
         anc.[BirthDate] ASC;
 
@@ -386,6 +408,84 @@ BEGIN
     BEGIN
         DECLARE @PathToA NVARCHAR(1000) = @CommonAncestorName;
         DECLARE @PathToB NVARCHAR(1000) = @CommonAncestorName;
+        DECLARE @ParentAGender NVARCHAR(10) = NULL;
+        DECLARE @IsBBranchSenior BIT = NULL;
+        DECLARE @LineageSide NVARCHAR(20) = N'direct';
+
+        -- Xác định ParentAGender (nút cha/mẹ của thành viên vai dưới trên đường nối tới LCA)
+        -- Nếu DepthA >= 2: lấy cha/mẹ của A trên đường tới LCA (cUp.Depth = DepthA - 1, cDown.Depth = 1)
+        -- Nếu DepthA IN (0, 1) và DepthB >= 2: lấy cha/mẹ của B trên đường tới LCA (cUp.Depth = DepthB - 1, cDown.Depth = 1)
+        IF @DepthA >= 2
+        BEGIN
+            SELECT TOP (1) @ParentAGender = m.[Gender]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown
+                ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m
+                ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @CommonAncestorId
+              AND cDown.[DescendantId] = @MemberAId
+              AND cUp.[Depth] = (@DepthA - 1)
+              AND cDown.[Depth] = 1
+            ORDER BY CASE WHEN m.[Gender] = N'male' THEN 0 ELSE 1 END ASC;
+        END
+        ELSE IF @DepthB >= 2
+        BEGIN
+            SELECT TOP (1) @ParentAGender = m.[Gender]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown
+                ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m
+                ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @CommonAncestorId
+              AND cDown.[DescendantId] = @MemberBId
+              AND cUp.[Depth] = (@DepthB - 1)
+              AND cDown.[Depth] = 1
+            ORDER BY CASE WHEN m.[Gender] = N'male' THEN 0 ELSE 1 END ASC;
+        END;
+
+        SET @LineageSide = CASE
+            WHEN @ParentAGender = N'male'   THEN N'paternal'
+            WHEN @ParentAGender = N'female' THEN N'maternal'
+            WHEN @DepthA = 0 OR @DepthB = 0 THEN N'direct'
+            ELSE N'unknown'
+        END;
+
+        -- Xác định Seniority (IsBBranchSenior):
+        -- So sánh BirthDate tại nhánh phân tách đầu tiên ở Depth = 1 dưới LCA (SplitA vs SplitB).
+        -- Với anh chị em ruột (DepthA = 1, DepthB = 1), SplitA chính là A và SplitB chính là B.
+        -- Với anh chị em họ (2,2) hoặc bác/chú/cô/cậu/dì (2,1), SplitA và SplitB là hai anh chị em ruột đời trên dưới LCA.
+        IF @DepthA >= 1 AND @DepthB >= 1
+        BEGIN
+            DECLARE @SplitABirth DATE = NULL, @SplitBBirth DATE = NULL;
+
+            SELECT TOP (1) @SplitABirth = m.[BirthDate]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown
+                ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m
+                ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @CommonAncestorId
+              AND cDown.[DescendantId] = @MemberAId
+              AND cUp.[Depth] = 1
+              AND cDown.[Depth] = (@DepthA - 1);
+
+            SELECT TOP (1) @SplitBBirth = m.[BirthDate]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown
+                ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m
+                ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @CommonAncestorId
+              AND cDown.[DescendantId] = @MemberBId
+              AND cUp.[Depth] = 1
+              AND cDown.[Depth] = (@DepthB - 1);
+
+            IF @SplitABirth IS NOT NULL AND @SplitBBirth IS NOT NULL AND @SplitABirth <> @SplitBBirth
+                SET @IsBBranchSenior = CASE WHEN @SplitBBirth < @SplitABirth THEN 1 ELSE 0 END;
+            ELSE IF @DepthA = @DepthB AND @BirthA IS NOT NULL AND @BirthB IS NOT NULL AND @BirthA <> @BirthB
+                SET @IsBBranchSenior = CASE WHEN @BirthB < @BirthA THEN 1 ELSE 0 END;
+        END;
 
         -- Dựng chuỗi đường đi từ Tổ tiên chung xuống A dựa trên MemberClosure
         SELECT @PathToA = STRING_AGG(m.[FullName], N' -> ') WITHIN GROUP (ORDER BY cUp.[Depth] ASC)
@@ -413,10 +513,12 @@ BEGIN
             @MemberAId                                          AS [MemberAId],
             @NameA                                              AS [MemberAName],
             @BirthA                                             AS [MemberABirthDate],
+            @GenderA                                            AS [MemberAGender],
             @BranchNameA                                        AS [MemberABranchName],
             @MemberBId                                          AS [MemberBId],
             @NameB                                              AS [MemberBName],
             @BirthB                                             AS [MemberBBirthDate],
+            @GenderB                                            AS [MemberBGender],
             @BranchNameB                                        AS [MemberBBranchName],
             CASE
                 WHEN @DepthA = 0 OR @DepthB = 0 THEN CAST(N'direct_lineage' AS NVARCHAR(30))
@@ -427,9 +529,11 @@ BEGIN
             @DepthA                                             AS [DepthFromAncestorToA],
             @DepthB                                             AS [DepthFromAncestorToB],
             (@DepthA + @DepthB)                                 AS [TotalGenerationDistance],
+            @LineageSide                                        AS [LineageSide],
+            @IsBBranchSenior                                    AS [IsBBranchSenior],
             ISNULL(@PathToA, @NameA)                            AS [PathFromAncestorToA],
             ISNULL(@PathToB, @NameB)                            AS [PathFromAncestorToB],
-            [genealogy].[fn_SuggestVietnameseKinship](@DepthA, @DepthB) AS [SuggestedKinship];
+            [genealogy].[fn_ResolveVietnameseKinship](@DepthA, @DepthB, @GenderA, @GenderB, @ParentAGender, @IsBBranchSenior) AS [SuggestedKinship];
         RETURN;
     END;
 
@@ -437,6 +541,8 @@ BEGIN
     DECLARE
         @SpouseId           UNIQUEIDENTIFIER = NULL,
         @SpouseName         NVARCHAR(200)    = NULL,
+        @SpouseGender       NVARCHAR(10)     = NULL,
+        @SpouseBirth        DATE             = NULL,
         @SpouseSide         NVARCHAR(10)     = NULL,
         @AffinalAncestorId  UNIQUEIDENTIFIER = NULL,
         @AffinalAncestor    NVARCHAR(200)    = NULL,
@@ -447,6 +553,8 @@ BEGIN
     SELECT TOP (1)
         @SpouseId          = s.[Id],
         @SpouseName        = s.[FullName],
+        @SpouseGender      = s.[Gender],
+        @SpouseBirth       = s.[BirthDate],
         @SpouseSide        = N'B',
         @AffinalAncestorId = ca.[AncestorId],
         @AffinalAncestor   = anc.[FullName],
@@ -462,7 +570,7 @@ BEGIN
     INNER JOIN [genealogy].[Members] AS anc
         ON anc.[Id] = ca.[AncestorId]
     WHERE mr.[Spouse1Id] = @MemberBId OR mr.[Spouse2Id] = @MemberBId
-    ORDER BY (ca.[Depth] + cs.[Depth]) ASC;
+    ORDER BY (ca.[Depth] + cs.[Depth]) ASC, CASE WHEN anc.[Gender] = N'male' THEN 0 ELSE 1 END ASC;
 
     -- Nếu chưa thấy, kiểm tra nếu A là vợ/chồng của một người S có huyết thống với B
     IF @SpouseId IS NULL
@@ -470,6 +578,8 @@ BEGIN
         SELECT TOP (1)
             @SpouseId          = s.[Id],
             @SpouseName        = s.[FullName],
+            @SpouseGender      = s.[Gender],
+            @SpouseBirth       = s.[BirthDate],
             @SpouseSide        = N'A',
             @AffinalAncestorId = cb.[AncestorId],
             @AffinalAncestor   = anc.[FullName],
@@ -485,19 +595,147 @@ BEGIN
         INNER JOIN [genealogy].[Members] AS anc
             ON anc.[Id] = cb.[AncestorId]
         WHERE mr.[Spouse1Id] = @MemberAId OR mr.[Spouse2Id] = @MemberAId
-        ORDER BY (cs.[Depth] + cb.[Depth]) ASC;
+        ORDER BY (cs.[Depth] + cb.[Depth]) ASC, CASE WHEN anc.[Gender] = N'male' THEN 0 ELSE 1 END ASC;
     END;
 
     IF @SpouseId IS NOT NULL
     BEGIN
+        DECLARE
+            @BloodAId              UNIQUEIDENTIFIER = CASE WHEN @SpouseSide = N'A' THEN @SpouseId ELSE @MemberAId END,
+            @BloodBId              UNIQUEIDENTIFIER = CASE WHEN @SpouseSide = N'B' THEN @SpouseId ELSE @MemberBId END,
+            @BloodAGender          NVARCHAR(10)     = CASE WHEN @SpouseSide = N'A' THEN @SpouseGender ELSE @GenderA END,
+            @BloodBGender          NVARCHAR(10)     = CASE WHEN @SpouseSide = N'B' THEN @SpouseGender ELSE @GenderB END,
+            @AffinalParentGender   NVARCHAR(10)     = NULL,
+            @AffinalIsBSenior      BIT              = NULL,
+            @AffinalLineageSide    NVARCHAR(20)     = N'affinal',
+            @AffinalKinship        NVARCHAR(400)    = NULL;
+
+        IF @AffinalDepthA >= 2
+        BEGIN
+            SELECT TOP (1) @AffinalParentGender = m.[Gender]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @AffinalAncestorId
+              AND cDown.[DescendantId] = @BloodAId
+              AND cUp.[Depth] = (@AffinalDepthA - 1)
+              AND cDown.[Depth] = 1
+            ORDER BY CASE WHEN m.[Gender] = N'male' THEN 0 ELSE 1 END ASC;
+        END
+        ELSE IF @AffinalDepthB >= 2
+        BEGIN
+            SELECT TOP (1) @AffinalParentGender = m.[Gender]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @AffinalAncestorId
+              AND cDown.[DescendantId] = @BloodBId
+              AND cUp.[Depth] = (@AffinalDepthB - 1)
+              AND cDown.[Depth] = 1
+            ORDER BY CASE WHEN m.[Gender] = N'male' THEN 0 ELSE 1 END ASC;
+        END;
+
+        SET @AffinalLineageSide = CASE
+            WHEN @AffinalParentGender = N'male'   THEN N'paternal'
+            WHEN @AffinalParentGender = N'female' THEN N'maternal'
+            ELSE N'affinal'
+        END;
+
+        IF @AffinalDepthA >= 1 AND @AffinalDepthB >= 1
+        BEGIN
+            DECLARE @AffSplitABirth DATE = NULL, @AffSplitBBirth DATE = NULL;
+            SELECT TOP (1) @AffSplitABirth = m.[BirthDate]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @AffinalAncestorId
+              AND cDown.[DescendantId] = @BloodAId
+              AND cUp.[Depth] = 1 AND cDown.[Depth] = (@AffinalDepthA - 1);
+
+            SELECT TOP (1) @AffSplitBBirth = m.[BirthDate]
+            FROM [genealogy].[MemberClosure] AS cUp
+            INNER JOIN [genealogy].[MemberClosure] AS cDown ON cDown.[AncestorId] = cUp.[DescendantId]
+            INNER JOIN [genealogy].[Members] AS m ON m.[Id] = cUp.[DescendantId]
+            WHERE cUp.[AncestorId] = @AffinalAncestorId
+              AND cDown.[DescendantId] = @BloodBId
+              AND cUp.[Depth] = 1 AND cDown.[Depth] = (@AffinalDepthB - 1);
+
+            IF @AffSplitABirth IS NOT NULL AND @AffSplitBBirth IS NOT NULL AND @AffSplitABirth <> @AffSplitBBirth
+                SET @AffinalIsBSenior = CASE WHEN @AffSplitBBirth < @AffSplitABirth THEN 1 ELSE 0 END;
+        END;
+
+        -- Phân giải danh xưng Dâu / Rể chính xác theo bảng quy chuẩn Mục 2, 3, 4
+        IF @SpouseSide = N'B'
+        BEGIN
+            IF @AffinalDepthA = 0 AND @AffinalDepthB = 1
+                SET @AffinalKinship = CASE
+                    WHEN @GenderB = N'female' THEN CONCAT(N'Quan hệ Hôn nhân (Dâu/Rể): B là Con dâu của A (vợ của ', @SpouseName, N') — A gọi B: Con (Con dâu), tự xưng: ', CASE WHEN @GenderA = N'male' THEN N'Bố' WHEN @GenderA = N'female' THEN N'Mẹ' ELSE N'Bố/Mẹ' END, N'; B gọi A: ', CASE WHEN @GenderA = N'male' THEN N'Bố chồng' WHEN @GenderA = N'female' THEN N'Mẹ chồng' ELSE N'Bố/Mẹ' END, N', tự xưng: Con')
+                    WHEN @GenderB = N'male'   THEN CONCAT(N'Quan hệ Hôn nhân (Dâu/Rể): B là Con rể của A (chồng của ', @SpouseName, N') — A gọi B: Con (Con rể), tự xưng: ', CASE WHEN @GenderA = N'male' THEN N'Bố' WHEN @GenderA = N'female' THEN N'Mẹ' ELSE N'Bố/Mẹ' END, N'; B gọi A: ', CASE WHEN @GenderA = N'male' THEN N'Bố vợ' WHEN @GenderA = N'female' THEN N'Mẹ vợ' ELSE N'Bố/Mẹ' END, N', tự xưng: Con')
+                    ELSE CONCAT(N'Quan hệ Hôn nhân (Dâu/Rể): B là Con dâu / Con rể của A (phối ngẫu của ', @SpouseName, N')')
+                END;
+            ELSE IF @AffinalDepthA = 2 AND @AffinalDepthB = 1
+                SET @AffinalKinship = CASE
+                    WHEN @AffinalParentGender = N'male' AND @AffinalIsBSenior = 1 AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Nội): B là Bác gái của A (vợ của Bác ', @SpouseName, N') — A gọi B: Bác (Bác gái), tự xưng: Cháu')
+                    WHEN @AffinalParentGender = N'male' AND @AffinalIsBSenior = 1 AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Nội): B là Bác trai của A (chồng của Bác ', @SpouseName, N') — A gọi B: Bác (Bác trai), tự xưng: Cháu')
+                    WHEN @AffinalParentGender = N'male' AND @AffinalIsBSenior = 0 AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Nội): B là Thím của A (vợ của Chú ', @SpouseName, N') — A gọi B: Thím, tự xưng: Cháu')
+                    WHEN @AffinalParentGender = N'male' AND @AffinalIsBSenior = 0 AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Nội): B là Chú / Dượng của A (chồng của Cô ', @SpouseName, N') — A gọi B: Chú / Dượng, tự xưng: Cháu')
+                    WHEN @AffinalParentGender = N'female' AND @SpouseGender = N'male' AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Ngoại): B là Mợ của A (vợ của Cậu ', @SpouseName, N') — A gọi B: Mợ, tự xưng: Cháu')
+                    WHEN @AffinalParentGender = N'female' AND @SpouseGender = N'female' AND @AffinalIsBSenior = 1 AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Ngoại): B là Bác trai của A (chồng của Bác gái ', @SpouseName, N') — A gọi B: Bác (Bác trai), tự xưng: Cháu')
+                    WHEN @AffinalParentGender = N'female' AND @SpouseGender = N'female' AND @AffinalIsBSenior = 0 AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Bàng hệ qua Hôn nhân (Bên Ngoại): B là Chú / Dượng của A (chồng của Dì ', @SpouseName, N') — A gọi B: Chú / Dượng, tự xưng: Cháu')
+                    ELSE CONCAT(N'Quan hệ Họ hàng qua Hôn nhân (Dâu/Rể): Phối ngẫu của ', @SpouseName, N' — ', [genealogy].[fn_ResolveVietnameseKinship](@AffinalDepthA, @AffinalDepthB, @BloodAGender, @BloodBGender, @AffinalParentGender, @AffinalIsBSenior))
+                END;
+            ELSE IF (@AffinalDepthA = 1 AND @AffinalDepthB = 1) OR (@AffinalDepthA = 2 AND @AffinalDepthB = 2)
+                SET @AffinalKinship = CASE
+                    WHEN @AffinalIsBSenior = 1 AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Ngang hàng qua Hôn nhân: B là Chị dâu của A (vợ của Anh ', @SpouseName, N') — A gọi B: Chị dâu, tự xưng: Em')
+                    WHEN @AffinalIsBSenior = 1 AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Ngang hàng qua Hôn nhân: B là Anh rể của A (chồng của Chị ', @SpouseName, N') — A gọi B: Anh rể, tự xưng: Em')
+                    WHEN @AffinalIsBSenior = 0 AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Ngang hàng qua Hôn nhân: B là Em dâu của A (vợ của Em ', @SpouseName, N') — A gọi B: Em dâu, tự xưng: ', CASE WHEN @GenderA = N'male' THEN N'Anh' WHEN @GenderA = N'female' THEN N'Chị' ELSE N'Anh/Chị' END)
+                    WHEN @AffinalIsBSenior = 0 AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Ngang hàng qua Hôn nhân: B là Em rể của A (chồng của Em ', @SpouseName, N') — A gọi B: Em rể, tự xưng: ', CASE WHEN @GenderA = N'male' THEN N'Anh' WHEN @GenderA = N'female' THEN N'Chị' ELSE N'Anh/Chị' END)
+                    ELSE CONCAT(N'Quan hệ Ngang hàng qua Hôn nhân: B là Anh/Chị/Em dâu rể của A (phối ngẫu của ', @SpouseName, N')')
+                END;
+        END
+        ELSE IF @SpouseSide = N'A'
+        BEGIN
+            IF @AffinalDepthA = 1 AND @AffinalDepthB = 0
+                SET @AffinalKinship = CASE
+                    WHEN @SpouseGender = N'male' AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Hôn nhân (Gia đình chồng): B là Bố chồng của A (cha của ', @SpouseName, N') — A gọi B: Bố (Bố chồng), tự xưng: Con')
+                    WHEN @SpouseGender = N'male' AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Hôn nhân (Gia đình chồng): B là Mẹ chồng của A (mẹ của ', @SpouseName, N') — A gọi B: Mẹ (Mẹ chồng), tự xưng: Con')
+                    WHEN @SpouseGender = N'female' AND @GenderB = N'male'
+                        THEN CONCAT(N'Quan hệ Hôn nhân (Gia đình vợ): B là Bố vợ của A (cha của ', @SpouseName, N') — A gọi B: Bố (Bố vợ), tự xưng: Con')
+                    WHEN @SpouseGender = N'female' AND @GenderB = N'female'
+                        THEN CONCAT(N'Quan hệ Hôn nhân (Gia đình vợ): B là Mẹ vợ của A (mẹ của ', @SpouseName, N') — A gọi B: Mẹ (Mẹ vợ), tự xưng: Con')
+                    ELSE CONCAT(N'Quan hệ Hôn nhân: B là Bố/Mẹ chồng hoặc Bố/Mẹ vợ của A (cha/mẹ của ', @SpouseName, N') — A gọi B: Bố/Mẹ, tự xưng: Con')
+                END;
+        END;
+
+        IF @AffinalKinship IS NULL
+            SET @AffinalKinship = CONCAT(
+                N'Quan hệ Họ hàng qua Hôn nhân (Dâu/Rể): Thông qua ', @SpouseName,
+                N' — ', [genealogy].[fn_ResolveVietnameseKinship](@AffinalDepthA, @AffinalDepthB, @BloodAGender, @BloodBGender, @AffinalParentGender, @AffinalIsBSenior)
+            );
+
         SELECT
             @MemberAId                                          AS [MemberAId],
             @NameA                                              AS [MemberAName],
             @BirthA                                             AS [MemberABirthDate],
+            @GenderA                                            AS [MemberAGender],
             @BranchNameA                                        AS [MemberABranchName],
             @MemberBId                                          AS [MemberBId],
             @NameB                                              AS [MemberBName],
             @BirthB                                             AS [MemberBBirthDate],
+            @GenderB                                            AS [MemberBGender],
             @BranchNameB                                        AS [MemberBBranchName],
             CAST(N'affinal_in_law' AS NVARCHAR(30))             AS [RelationshipCategory],
             @AffinalAncestorId                                  AS [CommonAncestorId],
@@ -505,6 +743,8 @@ BEGIN
             @AffinalDepthA                                      AS [DepthFromAncestorToA],
             @AffinalDepthB                                      AS [DepthFromAncestorToB],
             (@AffinalDepthA + @AffinalDepthB)                   AS [TotalGenerationDistance],
+            @AffinalLineageSide                                 AS [LineageSide],
+            @AffinalIsBSenior                                   AS [IsBBranchSenior],
             CASE WHEN @SpouseSide = N'A'
                  THEN CONCAT(@AffinalAncestor, N' -> ... -> ', @SpouseName, N' (Vợ/Chồng của ', @NameA, N')')
                  ELSE CONCAT(@AffinalAncestor, N' -> ... -> ', @NameA)
@@ -513,10 +753,7 @@ BEGIN
                  THEN CONCAT(@AffinalAncestor, N' -> ... -> ', @SpouseName, N' (Vợ/Chồng của ', @NameB, N')')
                  ELSE CONCAT(@AffinalAncestor, N' -> ... -> ', @NameB)
             END                                                 AS [PathFromAncestorToB],
-            CONCAT(
-                N'Quan hệ Họ hàng qua Hôn nhân (Dâu/Rể): Thông qua ', @SpouseName,
-                N' — ', [genealogy].[fn_SuggestVietnameseKinship](@AffinalDepthA, @AffinalDepthB)
-            )                                                   AS [SuggestedKinship];
+            @AffinalKinship                                     AS [SuggestedKinship];
         RETURN;
     END;
 
@@ -525,10 +762,12 @@ BEGIN
         @MemberAId                                              AS [MemberAId],
         @NameA                                                  AS [MemberAName],
         @BirthA                                                 AS [MemberABirthDate],
+        @GenderA                                                AS [MemberAGender],
         @BranchNameA                                            AS [MemberABranchName],
         @MemberBId                                              AS [MemberBId],
         @NameB                                                  AS [MemberBName],
         @BirthB                                                 AS [MemberBBirthDate],
+        @GenderB                                                AS [MemberBGender],
         @BranchNameB                                            AS [MemberBBranchName],
         CAST(N'unconnected' AS NVARCHAR(30))                    AS [RelationshipCategory],
         CAST(NULL AS UNIQUEIDENTIFIER)                          AS [CommonAncestorId],
@@ -536,6 +775,8 @@ BEGIN
         CAST(NULL AS INT)                                       AS [DepthFromAncestorToA],
         CAST(NULL AS INT)                                       AS [DepthFromAncestorToB],
         CAST(NULL AS INT)                                       AS [TotalGenerationDistance],
+        CAST(N'unknown' AS NVARCHAR(20))                        AS [LineageSide],
+        CAST(NULL AS BIT)                                       AS [IsBBranchSenior],
         @NameA                                                  AS [PathFromAncestorToA],
         @NameB                                                  AS [PathFromAncestorToB],
         CAST(N'Chưa tìm thấy tổ tiên chung hoặc liên kết hôn nhân trực tiếp giữa hai thành viên.' AS NVARCHAR(300)) AS [SuggestedKinship];

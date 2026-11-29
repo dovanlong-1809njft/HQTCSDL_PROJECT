@@ -135,10 +135,12 @@ class RelationshipPathData(BaseModel):
     member_a_id: UUID
     member_a_name: str
     member_a_birth_date: date | None = None
+    member_a_gender: str | None = None
     member_a_branch_name: str | None = None
     member_b_id: UUID
     member_b_name: str
     member_b_birth_date: date | None = None
+    member_b_gender: str | None = None
     member_b_branch_name: str | None = None
     relationship_category: str
     common_ancestor_id: UUID | None = None
@@ -146,6 +148,8 @@ class RelationshipPathData(BaseModel):
     depth_from_ancestor_to_a: int | None = None
     depth_from_ancestor_to_b: int | None = None
     total_generation_distance: int | None = None
+    lineage_side: str | None = None
+    is_b_branch_senior: bool | None = None
     path_from_ancestor_to_a: str
     path_from_ancestor_to_b: str
     suggested_kinship: str

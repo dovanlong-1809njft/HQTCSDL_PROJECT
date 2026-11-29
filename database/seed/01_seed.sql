@@ -254,39 +254,39 @@ BEGIN TRY
        ----------------------------------------------------------------- */
 
     INSERT INTO genealogy.Members
-        (Id, FamilyId, BranchId, UserId, FullName, BirthDate, Location, CreatedAt)
+        (Id, FamilyId, BranchId, UserId, FullName, Gender, BirthDate, Location, CreatedAt)
     VALUES
         /* Họ Nguyễn Văn — Đời 1 */
-        (@mOng,    @fam,   @brTruong, NULL,     N'Nguyễn Văn Cẩn',    '1938-03-12', N'Thạch Thất, Hà Nội', @t0),
-        (@mBa,     @fam,   @brTruong, NULL,     N'Lê Thị Tâm',        '1942-07-30', N'Thạch Thất, Hà Nội', @t0),
+        (@mOng,    @fam,   @brTruong, NULL,     N'Nguyễn Văn Cẩn',    N'male',   '1938-03-12', N'Thạch Thất, Hà Nội', @t0),
+        (@mBa,     @fam,   @brTruong, NULL,     N'Lê Thị Tâm',        N'female', '1942-07-30', N'Thạch Thất, Hà Nội', @t0),
 
         /* Họ Nguyễn Văn — Đời 2 */
-        (@mTruong, @fam,   @brTruong, @uTruong, N'Nguyễn Văn Trường', '1968-11-02', N'Hà Nội',             @t0),
-        (@mMai,    @fam,   @brTruong, @uMai,    N'Trần Thị Mai',      '1971-05-18', N'Hà Nội',             @t0),
-        (@mPhuc,   @fam,   @brThu,    @uPhuc,   N'Nguyễn Văn Phúc',   '1970-08-15', N'Thạch Thất, Hà Nội', DATEADD(DAY, 1, @t0)),
-        (@mHoa,    @fam,   @brThu,    @uHoa,    N'Phạm Thị Hoa',      '1973-12-02', N'Thạch Thất, Hà Nội', DATEADD(DAY, 1, @t0)),
-        (@mHanh,   @fam,   @brBa,     NULL,     N'Nguyễn Thị Hạnh',   '1974-04-22', N'Hải Phòng',          DATEADD(DAY, 1, @t0)),
-        (@mDuc,    @fam,   @brBa,     NULL,     N'Hoàng Văn Đức',     '1972-09-10', N'Hải Phòng',          DATEADD(DAY, 1, @t0)),
+        (@mTruong, @fam,   @brTruong, @uTruong, N'Nguyễn Văn Trường', N'male',   '1968-11-02', N'Hà Nội',             @t0),
+        (@mMai,    @fam,   @brTruong, @uMai,    N'Trần Thị Mai',      N'female', '1971-05-18', N'Hà Nội',             @t0),
+        (@mPhuc,   @fam,   @brThu,    @uPhuc,   N'Nguyễn Văn Phúc',   N'male',   '1970-08-15', N'Thạch Thất, Hà Nội', DATEADD(DAY, 1, @t0)),
+        (@mHoa,    @fam,   @brThu,    @uHoa,    N'Phạm Thị Hoa',      N'female', '1973-12-02', N'Thạch Thất, Hà Nội', DATEADD(DAY, 1, @t0)),
+        (@mHanh,   @fam,   @brBa,     NULL,     N'Nguyễn Thị Hạnh',   N'female', '1974-04-22', N'Hải Phòng',          DATEADD(DAY, 1, @t0)),
+        (@mDuc,    @fam,   @brBa,     NULL,     N'Hoàng Văn Đức',     N'male',   '1972-09-10', N'Hải Phòng',          DATEADD(DAY, 1, @t0)),
 
         /* Họ Nguyễn Văn — Đời 3 */
-        (@mHung,   @fam,   @brThu,    @uHung,   N'Nguyễn Văn Hùng',   '1995-09-24', N'TP. Hồ Chí Minh',    @t0),
-        (@mLan,    @fam,   @brThu,    @uLan,    N'Nguyễn Thị Lan',    '1999-02-14', N'Đà Nẵng',            @t0),
-        (@mChau,   @fam,   @brTruong, NULL,     N'Bùi Minh Châu',     '1996-11-30', N'TP. Hồ Chí Minh',    DATEADD(DAY, 2, @t0)),
-        (@mMinh,   @fam,   @brThu,    @uMinh,   N'Nguyễn Văn Minh',   '1996-06-19', N'Hà Nội',             DATEADD(DAY, 2, @t0)),
-        (@mThao,   @fam,   @brThu,    @uThao,   N'Nguyễn Thị Thảo',   '1998-12-01', N'Hà Nội',             DATEADD(DAY, 2, @t0)),
-        (@mNam,    @fam,   @brThu,    @uNam,    N'Đỗ Hoàng Nam',      '1997-03-08', N'Hà Nội',             DATEADD(DAY, 2, @t0)),
-        (@mKhanh,  @fam,   @brBa,     NULL,     N'Nguyễn Quốc Khánh', '2000-10-15', N'Hải Phòng',          DATEADD(DAY, 2, @t0)),
+        (@mHung,   @fam,   @brThu,    @uHung,   N'Nguyễn Văn Hùng',   N'male',   '1995-09-24', N'TP. Hồ Chí Minh',    @t0),
+        (@mLan,    @fam,   @brThu,    @uLan,    N'Nguyễn Thị Lan',    N'female', '1999-02-14', N'Đà Nẵng',            @t0),
+        (@mChau,   @fam,   @brTruong, NULL,     N'Bùi Minh Châu',     N'female', '1996-11-30', N'TP. Hồ Chí Minh',    DATEADD(DAY, 2, @t0)),
+        (@mMinh,   @fam,   @brThu,    @uMinh,   N'Nguyễn Văn Minh',   N'male',   '1996-06-19', N'Hà Nội',             DATEADD(DAY, 2, @t0)),
+        (@mThao,   @fam,   @brThu,    @uThao,   N'Nguyễn Thị Thảo',   N'female', '1998-12-01', N'Hà Nội',             DATEADD(DAY, 2, @t0)),
+        (@mNam,    @fam,   @brThu,    @uNam,    N'Đỗ Hoàng Nam',      N'male',   '1997-03-08', N'Hà Nội',             DATEADD(DAY, 2, @t0)),
+        (@mKhanh,  @fam,   @brBa,     NULL,     N'Nguyễn Quốc Khánh', N'male',   '2000-10-15', N'Hải Phòng',          DATEADD(DAY, 2, @t0)),
 
         /* Họ Nguyễn Văn — Đời 4 */
-        (@mAn,     @fam,   @brTruong, @uAn,     N'Nguyễn Gia An',     '2023-05-05', N'TP. Hồ Chí Minh',    DATEADD(DAY, 3, @t0)),
-        (@mKhoi,   @fam,   @brThu,    NULL,     N'Đỗ Minh Khôi',      '2024-08-18', N'Hà Nội',             DATEADD(DAY, 3, @t0)),
+        (@mAn,     @fam,   @brTruong, @uAn,     N'Nguyễn Gia An',     N'male',   '2023-05-05', N'TP. Hồ Chí Minh',    DATEADD(DAY, 3, @t0)),
+        (@mKhoi,   @fam,   @brThu,    NULL,     N'Đỗ Minh Khôi',      N'male',   '2024-08-18', N'Hà Nội',             DATEADD(DAY, 3, @t0)),
 
         /* Họ Lê Minh — Nam Định (3 đời) */
-        (@mKhai,   @famLe, @brLeND,   NULL,     N'Lê Minh Khai',      '1945-01-20', N'Nam Định',           DATEADD(DAY, 9, @t0)),
-        (@mBinh,   @famLe, @brLeND,   NULL,     N'Ngô Thị Bình',      '1948-06-11', N'Nam Định',           DATEADD(DAY, 9, @t0)),
-        (@mTuan,   @famLe, @brLeND,   @uTuan,   N'Lê Minh Tuấn',      '1975-09-03', N'Nam Định',           DATEADD(DAY, 9, @t0)),
-        (@mNgoc,   @famLe, @brLeND,   NULL,     N'Đặng Thị Ngọc',     '1978-11-25', N'Nam Định',           DATEADD(DAY, 9, @t0)),
-        (@mHa,     @famLe, @brLeHCM,  @uHa,     N'Lê Thu Hà',         '2002-04-12', N'TP. Hồ Chí Minh',    DATEADD(DAY, 9, @t0));
+        (@mKhai,   @famLe, @brLeND,   NULL,     N'Lê Minh Khai',      N'male',   '1945-01-20', N'Nam Định',           DATEADD(DAY, 9, @t0)),
+        (@mBinh,   @famLe, @brLeND,   NULL,     N'Ngô Thị Bình',      N'female', '1948-06-11', N'Nam Định',           DATEADD(DAY, 9, @t0)),
+        (@mTuan,   @famLe, @brLeND,   @uTuan,   N'Lê Minh Tuấn',      N'male',   '1975-09-03', N'Nam Định',           DATEADD(DAY, 9, @t0)),
+        (@mNgoc,   @famLe, @brLeND,   NULL,     N'Đặng Thị Ngọc',     N'female', '1978-11-25', N'Nam Định',           DATEADD(DAY, 9, @t0)),
+        (@mHa,     @famLe, @brLeHCM,  @uHa,     N'Lê Thu Hà',         N'female', '2002-04-12', N'TP. Hồ Chí Minh',    DATEADD(DAY, 9, @t0));
 
     /* -----------------------------------------------------------------
        7. core.SystemConfigs (6 cấu hình)

@@ -52,10 +52,10 @@ def search(family_id: UUID,db: DB,actor: Actor,q: str=Query(default="",max_lengt
         if not result and page>1:
             first=rows(db,statement,**dict(params,page=1,limit=1))
             total=first[0]["TotalCount"] if first else 0
-        names=dict(Id="id",FullName="name",BirthDate="birth_date",Location="location",FamilyId="family_id",
+        names=dict(Id="id",FullName="name",Gender="gender",BirthDate="birth_date",Location="location",FamilyId="family_id",
                    BranchId="branch_id",Generation="generation",LatestPosition="position",LatestCompany="company",
                    LatestInstitution="institution",LatestDegree="degree")
-        return dict(items=[{alias:row[key] for key,alias in names.items()} for row in result],total=total,page=page,page_size=page_size)
+        return dict(items=[{alias:row.get(key) for key,alias in names.items()} for row in result],total=total,page=page,page_size=page_size)
     return run(db,operation)
 
 
@@ -63,7 +63,7 @@ def search(family_id: UUID,db: DB,actor: Actor,q: str=Query(default="",max_lengt
 def detail(member_id: UUID,family_id: UUID,db: DB,actor: Actor):
     def operation():
         assert_access(db,actor.id,family_id)
-        found=rows(db,"""SELECT m.Id AS id,m.FullName AS name,m.BirthDate AS birth_date,m.Location AS location,
+        found=rows(db,"""SELECT m.Id AS id,m.FullName AS name,m.Gender AS gender,m.BirthDate AS birth_date,m.Location AS location,
             m.BranchId AS branch_id,m.UserId AS user_id,b.Name AS branch_name
             FROM genealogy.Members m LEFT JOIN core.Branches b ON b.Id=m.BranchId
             WHERE m.Id=:id AND m.FamilyId=:family""",id=member_id,family=family_id)

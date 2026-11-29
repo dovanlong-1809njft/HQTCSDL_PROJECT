@@ -527,10 +527,51 @@ export function AiAssistant() {
 
           {kinshipMutation.data && (
             <div className="space-y-4 border-t pt-4 text-sm">
-              <div className="rounded-lg bg-slate-50 p-3">
+              <div className="rounded-lg bg-slate-50 p-3 space-y-1">
                 <p>
                   <strong>Tổ tiên chung gần nhất (LCA):</strong>{" "}
                   {kinshipMutation.data.relationship_path.common_ancestor_name || "Qua hôn nhân"}
+                  {kinshipMutation.data.relationship_path.depth_from_ancestor_to_a != null && (
+                    <span className="ml-2 text-xs text-slate-600">
+                      (DepthA = {kinshipMutation.data.relationship_path.depth_from_ancestor_to_a}, DepthB ={" "}
+                      {kinshipMutation.data.relationship_path.depth_from_ancestor_to_b})
+                    </span>
+                  )}
+                </p>
+                <p>
+                  <strong>Giới tính & Nhánh phả hệ:</strong>{" "}
+                  A:{" "}
+                  {kinshipMutation.data.relationship_path.member_a_gender === "male"
+                    ? "Nam"
+                    : kinshipMutation.data.relationship_path.member_a_gender === "female"
+                      ? "Nữ"
+                      : "Khác/Chưa rõ"}{" "}
+                  | B:{" "}
+                  {kinshipMutation.data.relationship_path.member_b_gender === "male"
+                    ? "Nam"
+                    : kinshipMutation.data.relationship_path.member_b_gender === "female"
+                      ? "Nữ"
+                      : "Khác/Chưa rõ"}
+                  {kinshipMutation.data.relationship_path.lineage_side && (
+                    <span>
+                      {" "}
+                      | Nhánh:{" "}
+                      {kinshipMutation.data.relationship_path.lineage_side === "paternal"
+                        ? "Bên Nội (paternal)"
+                        : kinshipMutation.data.relationship_path.lineage_side === "maternal"
+                          ? "Bên Ngoại (maternal)"
+                          : kinshipMutation.data.relationship_path.lineage_side}
+                    </span>
+                  )}
+                  {kinshipMutation.data.relationship_path.is_b_branch_senior != null && (
+                    <span>
+                      {" "}
+                      | Thứ bậc nhánh B:{" "}
+                      {kinshipMutation.data.relationship_path.is_b_branch_senior
+                        ? "Vai Trên (Lớn hơn)"
+                        : "Vai Dưới (Nhỏ hơn)"}
+                    </span>
+                  )}
                 </p>
                 <p>
                   <strong>Đường đi tới A:</strong>{" "}
@@ -541,7 +582,7 @@ export function AiAssistant() {
                   {kinshipMutation.data.relationship_path.path_from_ancestor_to_b}
                 </p>
                 <p>
-                  <strong>Gợi ý từ SQL Server:</strong>{" "}
+                  <strong>Phân giải danh xưng từ SQL Server:</strong>{" "}
                   {kinshipMutation.data.relationship_path.suggested_kinship}
                 </p>
               </div>
