@@ -380,6 +380,348 @@ END;
 GO
 
 /* =====================================================================
+   2B. Function: genealogy.fn_ResolveAffinalKinship
+   Phân rã cách gọi (Hô) và tự xưng cho mọi quan hệ qua Hôn nhân:
+     - @SpouseSide = 'DIRECT': Vợ - Chồng trực tiếp
+     - @SpouseSide = 'B'     : B là vợ/chồng của người huyết thống SB với A
+                               (Con dâu/rể, Thím, Mợ, Dượng, Chị dâu, Anh rể...)
+     - @SpouseSide = 'A'     : A là vợ/chồng của người huyết thống SA với B
+                               (Gọi Bố/Mẹ chồng/vợ, Anh/Chị/Em chồng/vợ, Cháu của chồng/vợ...)
+     - @SpouseSide = 'BOTH'  : Cả A và B đều kết hôn vào họ (Chị em dâu / Bạn dâu,
+                               Anh em đồng hao / cột chèo, Dâu rể lệch đời...)
+   ===================================================================== */
+CREATE OR ALTER FUNCTION [genealogy].[fn_ResolveAffinalKinship]
+(
+    @SpouseSide       NVARCHAR(10),
+    @DepthA           INT           = 0,
+    @DepthB           INT           = 0,
+    @GenderA          NVARCHAR(10)  = NULL,
+    @GenderB          NVARCHAR(10)  = NULL,
+    @SpouseAGender    NVARCHAR(10)  = NULL,
+    @SpouseBGender    NVARCHAR(10)  = NULL,
+    @ParentSideGender NVARCHAR(10)  = NULL,
+    @IsBBranchSenior  BIT           = NULL,
+    @SpouseInfo       NVARCHAR(200) = NULL
+)
+RETURNS NVARCHAR(500)
+AS
+BEGIN
+    DECLARE @LinkNote NVARCHAR(220) = CASE
+        WHEN NULLIF(LTRIM(RTRIM(@SpouseInfo)), N'') IS NOT NULL
+        THEN CONCAT(N' (qua ', @SpouseInfo, N')')
+        ELSE N''
+    END;
+
+    -- -----------------------------------------------------------------
+    -- 1. VỢ - CHỒNG TRỰC TIẾP
+    -- -----------------------------------------------------------------
+    IF @SpouseSide = N'DIRECT'
+    BEGIN
+        IF @GenderA = N'male' AND @GenderB = N'female'
+            RETURN CONCAT(N'Hôn nhân trực tiếp (Chồng — Vợ)', @LinkNote, N' | A gọi B (Hô): Vợ / Em | A tự xưng: Chồng / Anh | Chiều ngược lại: B gọi A là Chồng / Anh, tự xưng Vợ / Em');
+        IF @GenderA = N'female' AND @GenderB = N'male'
+            RETURN CONCAT(N'Hôn nhân trực tiếp (Vợ — Chồng)', @LinkNote, N' | A gọi B (Hô): Chồng / Anh | A tự xưng: Vợ / Em | Chiều ngược lại: B gọi A là Vợ / Em, tự xưng Chồng / Anh');
+        RETURN CONCAT(N'Hôn nhân trực tiếp (Vợ — Chồng)', @LinkNote, N' | A gọi B (Hô): Vợ / Chồng (Em / Anh) | A tự xưng: Chồng / Vợ (Anh / Em)');
+    END;
+
+    DECLARE @InLawB NVARCHAR(20) = CASE
+        WHEN @GenderB = N'female' THEN N' dâu'
+        WHEN @GenderB = N'male'   THEN N' rể'
+        ELSE N' dâu/rể'
+    END;
+    DECLARE @InLawA NVARCHAR(20) = CASE
+        WHEN @GenderA = N'female' THEN N' dâu'
+        WHEN @GenderA = N'male'   THEN N' rể'
+        ELSE N' dâu/rể'
+    END;
+    DECLARE @SideWord NVARCHAR(20) = CASE
+        WHEN @ParentSideGender = N'male'   THEN N' nội'
+        WHEN @ParentSideGender = N'female' THEN N' ngoại'
+        ELSE N''
+    END;
+
+    -- -----------------------------------------------------------------
+    -- 2. B LÀ VỢ/CHỒNG CỦA NGƯỜI HUYẾT THỐNG SB VỚI A (@SpouseSide = 'B')
+    -- -----------------------------------------------------------------
+    IF @SpouseSide = N'B'
+    BEGIN
+        -- 2.1. A là bề trên trực tiếp của SB -> B là Con dâu/rể, Cháu dâu/rể, Chắt dâu/rể
+        IF @DepthA = 0
+        BEGIN
+            DECLARE @SelfUpperB NVARCHAR(30);
+            IF @DepthB = 1
+            BEGIN
+                SET @SelfUpperB = CASE WHEN @GenderA = N'male' THEN N'Bố / Cha' WHEN @GenderA = N'female' THEN N'Mẹ' ELSE N'Bố / Mẹ' END;
+                RETURN CONCAT(N'Hôn nhân (Bố/Mẹ — Con', @InLawB, N')', @LinkNote,
+                    N' | A gọi B (Hô): Con (Con', @InLawB, N') | A tự xưng: ', @SelfUpperB,
+                    N' | Chiều ngược lại: B gọi A là ', @SelfUpperB,
+                    CASE WHEN @SpouseBGender = N'male' THEN N' chồng' WHEN @SpouseBGender = N'female' THEN N' vợ' ELSE N'' END,
+                    N', tự xưng Con');
+            END;
+            IF @DepthB = 2
+            BEGIN
+                SET @SelfUpperB = CASE WHEN @GenderA = N'male' THEN CONCAT(N'Ông', @SideWord) WHEN @GenderA = N'female' THEN CONCAT(N'Bà', @SideWord) ELSE CONCAT(N'Ông / Bà', @SideWord) END;
+                RETURN CONCAT(N'Hôn nhân (Ông/Bà — Cháu', @InLawB, N')', @LinkNote,
+                    N' | A gọi B (Hô): Cháu (Cháu', @InLawB, N') | A tự xưng: ', @SelfUpperB,
+                    N' | Chiều ngược lại: B gọi A là ', @SelfUpperB, N', tự xưng Cháu');
+            END;
+            IF @DepthB = 3
+                RETURN CONCAT(N'Hôn nhân (Cụ — Chắt', @InLawB, N')', @LinkNote,
+                    N' | A gọi B (Hô): Chắt (Chắt', @InLawB, N') | A tự xưng: Cụ | Chiều ngược lại: B gọi A là Cụ, tự xưng Chắt / Cháu');
+        END;
+
+        -- 2.2. B là vợ/chồng của Bác / Chú / Cô / Cậu / Dì của A (DepthA=2, DepthB=1 hoặc 3, 2)
+        IF (@DepthA = 2 AND @DepthB = 1) OR (@DepthA = 3 AND @DepthB = 2)
+        BEGIN
+            DECLARE @HoB NVARCHAR(10) = CASE WHEN @DepthA = 3 THEN N' họ' ELSE N'' END;
+            DECLARE @TitleSpouseUncle NVARCHAR(60) = N'Bác / Thím / Mợ / Chú / Dượng';
+
+            IF @ParentSideGender = N'male' -- Bên Nội
+            BEGIN
+                IF @IsBBranchSenior = 1
+                    SET @TitleSpouseUncle = CASE WHEN @GenderB = N'female' THEN CONCAT(N'Bác (Bác gái', @HoB, N')') WHEN @GenderB = N'male' THEN CONCAT(N'Bác (Bác trai', @HoB, N')') ELSE CONCAT(N'Bác', @HoB) END;
+                ELSE IF @IsBBranchSenior = 0
+                    SET @TitleSpouseUncle = CASE
+                        WHEN @SpouseBGender = N'male'   OR (@SpouseBGender IS NULL AND @GenderB = N'female') THEN CONCAT(N'Thím', @HoB)
+                        WHEN @SpouseBGender = N'female' OR (@SpouseBGender IS NULL AND @GenderB = N'male')   THEN CONCAT(N'Chú / Dượng', @HoB)
+                        ELSE CONCAT(N'Thím / Chú / Dượng', @HoB)
+                    END;
+                ELSE
+                    SET @TitleSpouseUncle = CASE WHEN @GenderB = N'female' THEN CONCAT(N'Bác gái / Thím', @HoB) WHEN @GenderB = N'male' THEN CONCAT(N'Bác trai / Chú / Dượng', @HoB) ELSE CONCAT(N'Bác / Thím / Dượng', @HoB) END;
+            END
+            ELSE IF @ParentSideGender = N'female' -- Bên Ngoại
+            BEGIN
+                IF @SpouseBGender = N'male'
+                    SET @TitleSpouseUncle = CONCAT(N'Mợ', @HoB);
+                ELSE IF @SpouseBGender = N'female'
+                    SET @TitleSpouseUncle = CASE
+                        WHEN @IsBBranchSenior = 1 THEN CONCAT(N'Bác (Bác trai', @HoB, N')')
+                        WHEN @IsBBranchSenior = 0 THEN CONCAT(N'Chú / Dượng', @HoB)
+                        ELSE CONCAT(N'Bác trai / Chú / Dượng', @HoB)
+                    END;
+                ELSE
+                    SET @TitleSpouseUncle = CASE WHEN @GenderB = N'female' THEN CONCAT(N'Mợ', @HoB) WHEN @GenderB = N'male' THEN CONCAT(N'Bác trai / Chú / Dượng', @HoB) ELSE CONCAT(N'Mợ / Bác / Dượng', @HoB) END;
+            END
+            ELSE
+                SET @TitleSpouseUncle = CASE WHEN @GenderB = N'female' THEN CONCAT(N'Bác gái / Thím / Mợ', @HoB) WHEN @GenderB = N'male' THEN CONCAT(N'Bác trai / Chú / Dượng', @HoB) ELSE CONCAT(N'Bác / Thím / Mợ / Dượng', @HoB) END;
+
+            RETURN CONCAT(N'Hôn nhân bàng hệ (', @TitleSpouseUncle, N' — Cháu)', @LinkNote,
+                N' | A gọi B (Hô): ', @TitleSpouseUncle, N' | A tự xưng: Cháu | Chiều ngược lại: B gọi A là Cháu, tự xưng ', @TitleSpouseUncle);
+        END;
+
+        -- 2.3. A là Bác/Chú/Cô/Cậu/Dì của SB -> B là Cháu dâu/rể
+        IF (@DepthA = 1 AND @DepthB = 2) OR (@DepthA = 2 AND @DepthB = 3)
+        BEGIN
+            DECLARE @AUpperRev BIT = CASE WHEN @IsBBranchSenior = 1 THEN 0 WHEN @IsBBranchSenior = 0 THEN 1 ELSE NULL END;
+            DECLARE @SelfUncleA NVARCHAR(50) = CASE
+                WHEN @ParentSideGender = N'male' AND @AUpperRev = 1 THEN N'Bác'
+                WHEN @ParentSideGender = N'male' AND @AUpperRev = 0 AND @GenderA = N'male'   THEN N'Chú'
+                WHEN @ParentSideGender = N'male' AND @AUpperRev = 0 AND @GenderA = N'female' THEN N'Cô'
+                WHEN @ParentSideGender = N'female' AND @GenderA = N'male'   THEN N'Cậu'
+                WHEN @ParentSideGender = N'female' AND @GenderA = N'female' AND @AUpperRev = 1 THEN N'Bác'
+                WHEN @ParentSideGender = N'female' AND @GenderA = N'female' AND @AUpperRev = 0 THEN N'Dì'
+                ELSE N'Bác / Chú / Cô / Cậu / Dì'
+            END;
+            RETURN CONCAT(N'Hôn nhân bàng hệ (', @SelfUncleA, N' — Cháu', @InLawB, N')', @LinkNote,
+                N' | A gọi B (Hô): Cháu (Cháu', @InLawB, N') | A tự xưng: ', @SelfUncleA,
+                N' | Chiều ngược lại: B gọi A là ', @SelfUncleA, N', tự xưng Cháu');
+        END;
+
+        -- 2.4. Ngang hàng: Chị dâu / Anh rể / Em dâu / Em rể (ruột hoặc họ)
+        IF @DepthA = @DepthB AND @DepthA >= 1
+        BEGIN
+            DECLARE @SibHoB NVARCHAR(10) = CASE WHEN @DepthA = 1 THEN N'' ELSE N' họ' END;
+            DECLARE @SelfSeniorA NVARCHAR(20) = CASE WHEN @GenderA = N'male' THEN N'Anh' WHEN @GenderA = N'female' THEN N'Chị' ELSE N'Anh / Chị' END;
+
+            IF @IsBBranchSenior = 1
+            BEGIN
+                DECLARE @CallElderInLaw NVARCHAR(40) = CASE
+                    WHEN @GenderB = N'female' THEN CONCAT(N'Chị dâu', @SibHoB)
+                    WHEN @GenderB = N'male'   THEN CONCAT(N'Anh rể', @SibHoB)
+                    ELSE CONCAT(N'Anh rể / Chị dâu', @SibHoB)
+                END;
+                RETURN CONCAT(N'Hôn nhân ngang hàng (', @CallElderInLaw, N')', @LinkNote,
+                    N' | A gọi B (Hô): ', @CallElderInLaw, N' | A tự xưng: Em | Chiều ngược lại: B gọi A là Em, tự xưng ',
+                    CASE WHEN @GenderB = N'female' THEN N'Chị' WHEN @GenderB = N'male' THEN N'Anh' ELSE N'Anh / Chị' END);
+            END;
+            IF @IsBBranchSenior = 0
+            BEGIN
+                DECLARE @CallYoungerInLaw NVARCHAR(40) = CONCAT(N'Em', @InLawB, @SibHoB);
+                RETURN CONCAT(N'Hôn nhân ngang hàng (', @CallYoungerInLaw, N')', @LinkNote,
+                    N' | A gọi B (Hô): ', @CallYoungerInLaw, N' | A tự xưng: ', @SelfSeniorA,
+                    N' | Chiều ngược lại: B gọi A là ', @SelfSeniorA,
+                    CASE WHEN @SpouseBGender = N'male' THEN N' chồng' WHEN @SpouseBGender = N'female' THEN N' vợ' ELSE N'' END,
+                    N', tự xưng Em');
+            END;
+            RETURN CONCAT(N'Hôn nhân ngang hàng (Anh rể / Chị dâu / Em dâu / Em rể', @SibHoB, N')', @LinkNote, N' | A gọi B theo thứ bậc của vợ/chồng B');
+        END;
+    END;
+
+    -- -----------------------------------------------------------------
+    -- 3. A LÀ VỢ/CHỒNG CỦA NGƯỜI HUYẾT THỐNG SA VỚI B (@SpouseSide = 'A')
+    --    (A gọi người thân bên nhà chồng / nhà vợ)
+    -- -----------------------------------------------------------------
+    IF @SpouseSide = N'A'
+    BEGIN
+        DECLARE @FamilySide NVARCHAR(15) = CASE
+            WHEN @SpouseAGender = N'male'   THEN N' chồng'
+            WHEN @SpouseAGender = N'female' THEN N' vợ'
+            ELSE N' chồng/vợ'
+        END;
+
+        -- 3.1. B là bề trên trực tiếp của chồng/vợ A (Bố/Mẹ, Ông/Bà, Cụ chồng/vợ)
+        IF @DepthB = 0
+        BEGIN
+            IF @DepthA = 1
+            BEGIN
+                DECLARE @ParentInLaw NVARCHAR(40) = CASE
+                    WHEN @GenderB = N'male'   THEN CONCAT(N'Bố', @FamilySide, N' (Bố / Cha)')
+                    WHEN @GenderB = N'female' THEN CONCAT(N'Mẹ', @FamilySide, N' (Mẹ)')
+                    ELSE CONCAT(N'Bố / Mẹ', @FamilySide)
+                END;
+                RETURN CONCAT(N'Hôn nhân (Con', @InLawA, N' — ', @ParentInLaw, N')', @LinkNote,
+                    N' | A gọi B (Hô): ', @ParentInLaw, N' | A tự xưng: Con | Chiều ngược lại: B gọi A là Con (Con', @InLawA, N'), tự xưng ',
+                    CASE WHEN @GenderB = N'male' THEN N'Bố / Cha' WHEN @GenderB = N'female' THEN N'Mẹ' ELSE N'Bố / Mẹ' END);
+            END;
+            IF @DepthA = 2
+            BEGIN
+                DECLARE @GrandInLaw NVARCHAR(40) = CASE
+                    WHEN @GenderB = N'male'   THEN CONCAT(N'Ông', @SideWord, @FamilySide)
+                    WHEN @GenderB = N'female' THEN CONCAT(N'Bà', @SideWord, @FamilySide)
+                    ELSE CONCAT(N'Ông / Bà', @SideWord, @FamilySide)
+                END;
+                RETURN CONCAT(N'Hôn nhân (Cháu', @InLawA, N' — ', @GrandInLaw, N')', @LinkNote,
+                    N' | A gọi B (Hô): ', @GrandInLaw, N' | A tự xưng: Cháu | Chiều ngược lại: B gọi A là Cháu', @InLawA, N', tự xưng ',
+                    CASE WHEN @GenderB = N'male' THEN N'Ông' WHEN @GenderB = N'female' THEN N'Bà' ELSE N'Ông / Bà' END);
+            END;
+            IF @DepthA = 3
+                RETURN CONCAT(N'Hôn nhân (Chắt', @InLawA, N' — Cụ', @FamilySide, N')', @LinkNote,
+                    N' | A gọi B (Hô): Cụ (', CASE WHEN @GenderB = N'male' THEN N'Cụ ông' WHEN @GenderB = N'female' THEN N'Cụ bà' ELSE N'Cụ' END,
+                    N') | A tự xưng: Chắt / Cháu | Chiều ngược lại: B gọi A là Chắt', @InLawA, N', tự xưng Cụ');
+        END;
+
+        -- 3.2. B là Bác/Chú/Cô/Cậu/Dì của chồng/vợ A -> A gọi theo chồng/vợ, xưng Cháu
+        IF (@DepthA = 2 AND @DepthB = 1) OR (@DepthA = 3 AND @DepthB = 2)
+        BEGIN
+            DECLARE @HoA1 NVARCHAR(10) = CASE WHEN @DepthA = 3 THEN N' họ' ELSE N'' END;
+            DECLARE @TitleBForA NVARCHAR(60) = CASE
+                WHEN @ParentSideGender = N'male' AND @IsBBranchSenior = 1 THEN CONCAT(N'Bác', @HoA1)
+                WHEN @ParentSideGender = N'male' AND @IsBBranchSenior = 0 AND @GenderB = N'male'   THEN CONCAT(N'Chú', @HoA1)
+                WHEN @ParentSideGender = N'male' AND @IsBBranchSenior = 0 AND @GenderB = N'female' THEN CONCAT(N'Cô', @HoA1)
+                WHEN @ParentSideGender = N'female' AND @GenderB = N'male'   THEN CONCAT(N'Cậu', @HoA1)
+                WHEN @ParentSideGender = N'female' AND @GenderB = N'female' AND @IsBBranchSenior = 1 THEN CONCAT(N'Bác', @HoA1)
+                WHEN @ParentSideGender = N'female' AND @GenderB = N'female' AND @IsBBranchSenior = 0 THEN CONCAT(N'Dì', @HoA1)
+                ELSE CONCAT(N'Bác / Chú / Cô / Cậu / Dì', @HoA1)
+            END;
+            RETURN CONCAT(N'Hôn nhân bàng hệ (', @TitleBForA, @FamilySide, N' — Cháu', @InLawA, N')', @LinkNote,
+                N' | A gọi B (Hô): ', @TitleBForA, N' | A tự xưng: Cháu | Chiều ngược lại: B gọi A là Cháu', @InLawA, N', tự xưng ', @TitleBForA);
+        END;
+
+        -- 3.3. B là Cháu của chồng/vợ A -> A tự xưng đúng vai dâu/rể (Thím, Mợ, Bác gái/trai, Chú/Dượng)
+        IF (@DepthA = 1 AND @DepthB = 2) OR (@DepthA = 2 AND @DepthB = 3)
+        BEGIN
+            DECLARE @HoA2 NVARCHAR(10) = CASE WHEN @DepthB = 3 THEN N' họ' ELSE N'' END;
+            DECLARE @SAIsSenior BIT = CASE WHEN @IsBBranchSenior = 1 THEN 0 WHEN @IsBBranchSenior = 0 THEN 1 ELSE NULL END;
+            DECLARE @ASpouseRole NVARCHAR(60) = N'Bác / Thím / Mợ / Chú / Dượng';
+
+            IF @ParentSideGender = N'male' -- Chồng/vợ A thuộc bên Nội của B
+            BEGIN
+                IF @SAIsSenior = 1
+                    SET @ASpouseRole = CASE WHEN @GenderA = N'female' THEN CONCAT(N'Bác gái', @HoA2) WHEN @GenderA = N'male' THEN CONCAT(N'Bác trai', @HoA2) ELSE CONCAT(N'Bác', @HoA2) END;
+                ELSE IF @SAIsSenior = 0
+                    SET @ASpouseRole = CASE
+                        WHEN @SpouseAGender = N'male'   OR (@SpouseAGender IS NULL AND @GenderA = N'female') THEN CONCAT(N'Thím', @HoA2)
+                        WHEN @SpouseAGender = N'female' OR (@SpouseAGender IS NULL AND @GenderA = N'male')   THEN CONCAT(N'Chú / Dượng', @HoA2)
+                        ELSE CONCAT(N'Thím / Chú / Dượng', @HoA2)
+                    END;
+            END
+            ELSE IF @ParentSideGender = N'female' -- Chồng/vợ A thuộc bên Ngoại của B
+            BEGIN
+                IF @SpouseAGender = N'male'
+                    SET @ASpouseRole = CONCAT(N'Mợ', @HoA2);
+                ELSE IF @SpouseAGender = N'female'
+                    SET @ASpouseRole = CASE WHEN @SAIsSenior = 1 THEN CONCAT(N'Bác trai', @HoA2) WHEN @SAIsSenior = 0 THEN CONCAT(N'Chú / Dượng', @HoA2) ELSE CONCAT(N'Bác trai / Dượng', @HoA2) END;
+            END;
+
+            RETURN CONCAT(N'Hôn nhân bàng hệ (', @ASpouseRole, N' — Cháu)', @LinkNote,
+                N' | A gọi B (Hô): Cháu | A tự xưng: ', @ASpouseRole,
+                N' | Chiều ngược lại: B gọi A là ', @ASpouseRole, N', tự xưng Cháu');
+        END;
+
+        -- 3.4. Ngang hàng: A gọi Anh/Chị/Em nhà chồng hoặc nhà vợ
+        IF @DepthA = @DepthB AND @DepthA >= 1
+        BEGIN
+            DECLARE @SibHoA NVARCHAR(10) = CASE WHEN @DepthA = 1 THEN N'' ELSE N' họ' END;
+            IF @IsBBranchSenior = 1
+            BEGIN
+                DECLARE @ElderSideB NVARCHAR(40) = CASE
+                    WHEN @GenderB = N'male'   THEN CONCAT(N'Anh', @FamilySide, @SibHoA)
+                    WHEN @GenderB = N'female' THEN CONCAT(N'Chị', @FamilySide, @SibHoA)
+                    ELSE CONCAT(N'Anh / Chị', @FamilySide, @SibHoA)
+                END;
+                RETURN CONCAT(N'Hôn nhân ngang hàng (', @ElderSideB, N' — Em', @InLawA, N')', @LinkNote,
+                    N' | A gọi B (Hô): ', @ElderSideB, N' | A tự xưng: Em | Chiều ngược lại: B gọi A là Em', @InLawA, N', tự xưng ',
+                    CASE WHEN @GenderB = N'male' THEN N'Anh' WHEN @GenderB = N'female' THEN N'Chị' ELSE N'Anh / Chị' END);
+            END;
+            IF @IsBBranchSenior = 0
+            BEGIN
+                DECLARE @YoungerSideB NVARCHAR(40) = CONCAT(N'Em', @FamilySide, @SibHoA);
+                DECLARE @ASelfElder NVARCHAR(30) = CASE WHEN @GenderA = N'female' THEN N'Chị (Chị dâu)' WHEN @GenderA = N'male' THEN N'Anh (Anh rể)' ELSE N'Anh / Chị' END;
+                RETURN CONCAT(N'Hôn nhân ngang hàng (', @ASelfElder, N' — ', @YoungerSideB, N')', @LinkNote,
+                    N' | A gọi B (Hô): ', @YoungerSideB, N' | A tự xưng: ', @ASelfElder,
+                    N' | Chiều ngược lại: B gọi A là ', @ASelfElder, N', tự xưng Em');
+            END;
+        END;
+    END;
+
+    -- -----------------------------------------------------------------
+    -- 4. CẢ A VÀ B ĐỀU KẾT HÔN VÀO HỌ (@SpouseSide = 'BOTH')
+    --    (Chị em dâu / Bạn dâu, Anh em đồng hao / cột chèo, Dâu rể lệch đời)
+    -- -----------------------------------------------------------------
+    IF @SpouseSide = N'BOTH'
+    BEGIN
+        IF @DepthA = @DepthB AND @DepthA >= 1
+        BEGIN
+            DECLARE @PairKind NVARCHAR(60) = CASE
+                WHEN @GenderA = N'female' AND @GenderB = N'female' THEN N'Chị em dâu (Bạn dâu)'
+                WHEN @GenderA = N'male'   AND @GenderB = N'male'   THEN N'Anh em đồng hao (Cột chèo)'
+                ELSE N'Anh chị em dâu — rể trong họ'
+            END;
+            IF @IsBBranchSenior = 1
+                RETURN CONCAT(N'Hôn nhân hai phía: ', @PairKind, @LinkNote,
+                    N' | A gọi B (Hô): ', CASE WHEN @GenderB = N'male' THEN N'Anh (Anh rể)' WHEN @GenderB = N'female' THEN N'Chị (Chị dâu)' ELSE N'Anh / Chị' END,
+                    N' | A tự xưng: Em | Chiều ngược lại: B gọi A là Em', @InLawA, N', tự xưng ',
+                    CASE WHEN @GenderB = N'male' THEN N'Anh' WHEN @GenderB = N'female' THEN N'Chị' ELSE N'Anh / Chị' END);
+            IF @IsBBranchSenior = 0
+                RETURN CONCAT(N'Hôn nhân hai phía: ', @PairKind, @LinkNote,
+                    N' | A gọi B (Hô): Em (Em', @InLawB, N') | A tự xưng: ',
+                    CASE WHEN @GenderA = N'male' THEN N'Anh' WHEN @GenderA = N'female' THEN N'Chị' ELSE N'Anh / Chị' END,
+                    N' | Chiều ngược lại: B gọi A là ',
+                    CASE WHEN @GenderA = N'male' THEN N'Anh (Anh rể)' WHEN @GenderA = N'female' THEN N'Chị (Chị dâu)' ELSE N'Anh / Chị' END,
+                    N', tự xưng Em');
+            RETURN CONCAT(N'Hôn nhân hai phía: ', @PairKind, @LinkNote, N' | Xưng hô Anh / Chị / Em theo vai vế của vợ/chồng hai bên');
+        END;
+
+        -- Lệch đời (ví dụ vợ của cháu gọi vợ của chú là Thím, gọi chồng của cô là Chú/Dượng...)
+        IF (@DepthA = 2 AND @DepthB = 1) OR (@DepthA = 3 AND @DepthB = 2)
+            RETURN [genealogy].[fn_ResolveAffinalKinship](N'B', @DepthA, @DepthB, @GenderA, @GenderB, @SpouseAGender, @SpouseBGender, @ParentSideGender, @IsBBranchSenior, @SpouseInfo);
+
+        IF (@DepthA = 1 AND @DepthB = 2) OR (@DepthA = 2 AND @DepthB = 3)
+            RETURN [genealogy].[fn_ResolveAffinalKinship](N'A', @DepthA, @DepthB, @GenderA, @GenderB, @SpouseAGender, @SpouseBGender, @ParentSideGender, @IsBBranchSenior, @SpouseInfo);
+
+        IF @DepthA = 0 AND @DepthB IN (1, 2, 3)
+            RETURN [genealogy].[fn_ResolveAffinalKinship](N'B', @DepthA, @DepthB, @GenderA, @GenderB, @SpouseAGender, @SpouseBGender, @ParentSideGender, @IsBBranchSenior, @SpouseInfo);
+
+        IF @DepthB = 0 AND @DepthA IN (1, 2, 3)
+            RETURN [genealogy].[fn_ResolveAffinalKinship](N'A', @DepthA, @DepthB, @GenderA, @GenderB, @SpouseAGender, @SpouseBGender, @ParentSideGender, @IsBBranchSenior, @SpouseInfo);
+    END;
+
+    -- Dự phòng cho các bậc quá xa
+    RETURN CONCAT(N'Quan hệ họ hàng qua hôn nhân', @LinkNote, N' — ',
+        [genealogy].[fn_ResolveVietnameseKinship](@DepthA, @DepthB, @GenderA, @GenderB, @ParentSideGender, @IsBBranchSenior));
+END;
+GO
+/* =====================================================================
    3. View: heritage.vw_PendingKnowledgeSources
    Liệt kê các Bài viết (community.Posts) và Tư liệu di sản (heritage.Items)
    có nội dung văn bản nhưng chưa được cắt đoạn/nhúng Vector hoặc đang ở

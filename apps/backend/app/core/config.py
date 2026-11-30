@@ -25,7 +25,7 @@ if not JWT_SECRET_KEY:
     raise RuntimeError("Thiếu JWT_SECRET_KEY. Hãy cấu hình biến môi trường trước khi chạy backend.")
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_MINUTES = int(os.getenv("ACCESS_TOKEN_MINUTES", "60"))
+ACCE00SS_TOKEN_MINUTES = int(os.getenv("ACCESS_TOKEN_MINUTES", "60"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")

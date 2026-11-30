@@ -130,9 +130,27 @@ def relations(db, actor, family_id, member_id):
         WHERE a.FamilyId=:family AND b.FamilyId=:family ORDER BY a.FullName,b.FullName,p.Id""",
         **params,
     )
-    ancestors = rows(db, "SELECT MemberId AS id,FullName AS name,GenerationsUp AS depth FROM genealogy.fn_GetAncestors(:id) ORDER BY GenerationsUp,MemberId", id=member_id) if member_id else []
+    ancestors = (
+        rows(
+            db,
+            """SELECT MemberId AS id, FullName AS name, BirthDate AS birth_date,
+                      Location AS location, GenerationsUp AS depth
+               FROM genealogy.fn_GetAncestors(:id)
+               ORDER BY GenerationsUp, FullName, MemberId""",
+            id=member_id,
+        )
+        if member_id
+        else []
+    )
     descendants = (
-        rows(db, "SELECT MemberId AS id,FullName AS name,GenerationsDown AS depth FROM genealogy.fn_GetDescendants(:id,NULL) ORDER BY GenerationsDown,MemberId", id=member_id)
+        rows(
+            db,
+            """SELECT MemberId AS id, FullName AS name, BirthDate AS birth_date,
+                      Location AS location, GenerationsDown AS depth
+               FROM genealogy.fn_GetDescendants(:id, NULL)
+               ORDER BY GenerationsDown, FullName, MemberId""",
+            id=member_id,
+        )
         if member_id
         else []
     )
