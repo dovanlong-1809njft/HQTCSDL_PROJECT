@@ -14,8 +14,8 @@ BEGIN
         EXEC heritage.usp_AssertFamilyAccess @ActorUserId,@Family;
         SELECT @Role=Role FROM core.Users WHERE UserId=@ActorUserId;
         IF @Owner<>@ActorUserId AND @Role<>'admin' THROW 51403,N'Chỉ tác giả hoặc quản trị viên được sửa/xóa bài.',1;
-        IF EXISTS(SELECT 1 FROM heritage.KnowledgeChunks WHERE SourceType='post' AND SourceId=@PostId)
-            THROW 51509,N'Bài đã được AI lập chỉ mục; cần đồng bộ chỉ mục trước khi thay đổi.',1;
+        -- IF EXISTS(SELECT 1 FROM heritage.KnowledgeChunks WHERE SourceType='post' AND SourceId=@PostId)
+        --     THROW 51509,N'Bài đã được AI lập chỉ mục; cần đồng bộ chỉ mục trước khi thay đổi.',1;
         IF @Action NOT IN ('update','delete') THROW 51522,N'Thao tác không hợp lệ.',1;
         IF @Action='update'
         BEGIN

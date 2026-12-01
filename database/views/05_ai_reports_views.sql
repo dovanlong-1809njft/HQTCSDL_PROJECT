@@ -734,11 +734,17 @@ AS
         p.[FamilyId]                                     AS [FamilyId],
         CAST(N'post' AS NVARCHAR(20))                    AS [SourceType],
         p.[Id]                                           AS [SourceId],
-        CONCAT(N'Bài viết cộng đồng #', LEFT(CONVERT(NVARCHAR(36), p.[Id]), 8)) AS [Title],
+        CONCAT(
+            N'Bài viết cộng đồng #',
+            UPPER(LEFT(CONVERT(NVARCHAR(36), p.[Id]), 8)),
+            N' - ',
+            COALESCE(NULLIF(LTRIM(RTRIM(u.[FullName])), N''), N'Thành viên')
+        )                                                AS [Title],
         p.[Content]                                      AS [RawContent],
         COALESCE(kc.[CurrentStatus], N'unindexed')       AS [SyncStatus],
         CAST(p.[CreatedAt] AS DATETIME2(0))              AS [CreatedAt]
     FROM [community].[Posts] AS p
+    LEFT JOIN [core].[Users] AS u ON u.[UserId] = p.[UserId]
     OUTER APPLY (
         SELECT TOP (1) c.[SyncStatus] AS [CurrentStatus]
         FROM [heritage].[KnowledgeChunks] AS c
@@ -758,11 +764,17 @@ AS
         i.[FamilyId]                                     AS [FamilyId],
         CAST(N'heritage' AS NVARCHAR(20))                AS [SourceType],
         i.[Id]                                           AS [SourceId],
-        i.[Title]                                        AS [Title],
         CONCAT(
-            i.[Title], N'. ',
-            ISNULL(NULLIF(LTRIM(RTRIM(i.[Description])), N'') + N'. ', N''),
-            ISNULL(LTRIM(RTRIM(i.[Content])), N'')
+            N'Di sản #',
+            UPPER(LEFT(CONVERT(NVARCHAR(36), i.[Id]), 8)),
+            N' - ',
+            i.[Title]
+        )                                                AS [Title],
+        CONCAT_WS(
+            N'. ',
+            NULLIF(LTRIM(RTRIM(i.[Title])), N''),
+            NULLIF(LTRIM(RTRIM(i.[Description])), N''),
+            NULLIF(LTRIM(RTRIM(i.[Content])), N'')
         )                                                AS [RawContent],
         COALESCE(kc.[CurrentStatus], N'unindexed')       AS [SyncStatus],
         CAST(i.[CreatedAt] AS DATETIME2(0))              AS [CreatedAt]
@@ -781,4 +793,3 @@ AS
             OR LEN(LTRIM(RTRIM(ISNULL(i.[Description], N'')))) > 0
           )
       AND (kc.[CurrentStatus] IS NULL OR kc.[CurrentStatus] IN (N'pending', N'failed'));
-GO
